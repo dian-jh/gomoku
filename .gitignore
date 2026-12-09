@@ -1,0 +1,68 @@
+# .NET / C# build artifacts
+[Bb]in/
+[Oo]bj/
+[Ll]og/
+[Ll]ogs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+.vs/
+*.nupkg
+*.snupkg
+*.Symbol.nupkg
+project.lock.json
+project.fragment.lock.json
+artifacts/
+
+# Test & coverage outputs
+TestResults/
+coverage/
+*.trx
+*.coverage
+*.coveragexml
+*.cobertura.xml
+*.opencover.xml
+coverage.json
+coverage.info
+lcov.info
+
+# C11 / CMake native build artifacts (compiled locally or in CI, never committed)
+native/gomoku-engine/build/
+native/gomoku-engine/build-*/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+CTestTestfile.cmake
+Testing/
+*.dll
+*.so
+*.dylib
+*.a
+*.lib
+*.exp
+*.ilk
+*.pdb
+*.obj
+*.o
+
+# Android / signing secrets & environment files (NEVER commit)
+*.keystore
+*.jks
+*.pfx
+*.p12
+*.mobileprovision
+*.env
+.env
+.env.*
+
+# IDE & editor files
+.idea/
+*.swp
+*.swo
+*~
+
+# OS artifacts
+.DS_Store
+Thumbs.db
+desktop.ini
