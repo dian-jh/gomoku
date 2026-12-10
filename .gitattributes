@@ -1,0 +1,20 @@
+* text=auto eol=lf
+
+# Force LF for scripts, hooks, CI configs, and C11/C# source files
+.githooks/* text eol=lf
+*.sh text eol=lf
+*.py text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.ps1 text eol=lf
+*.c text eol=lf
+*.h text eol=lf
+CMakeLists.txt text eol=lf
+.clang-format text eol=lf
+.editorconfig text eol=lf
+*.cs text eol=lf
+*.csproj text eol=lf
+*.props text eol=lf
+*.sln text eol=lf
+*.json text eol=lf
+*.md text eol=lf

@@ -1,0 +1,100 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  docs-i18n-gate:
+    name: Docs & Bilingual i18n Gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run documentation & i18n quality gate
+        run: python3 scripts/check_docs_i18n.py
+
+  dotnet-ci:
+    name: .NET Build, Architecture & 100% Core Coverage
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Verify architecture boundaries and anti-bypass rules
+        run: python3 scripts/check_architecture.py
+
+      - name: Restore dependencies
+        run: dotnet restore Gomoku.sln
+
+      - name: Verify C# formatting
+        run: dotnet format Gomoku.sln --verify-no-changes --no-restore
+
+      - name: Build Release (warnings as errors)
+        run: dotnet build Gomoku.sln -c Release --no-restore -p:ContinuousIntegrationBuild=true
+
+      - name: Run unit tests and collect Debug IL coverage
+        run: dotnet test tests/Gomoku.Tests/Gomoku.Tests.csproj -c Debug --collect:"XPlat Code Coverage"
+
+      - name: Enforce per-file 100% coverage on Core & Managed AI
+        run: python3 scripts/check_coverage.py
+
+  c-native-ci:
+    name: C11 Native Engine (Format, ASan/UBSan, CTest & ABI)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install C11 toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang clang-format cmake ninja-build
+
+      - name: Verify C11 formatting
+        run: |
+          find native/gomoku-engine/include native/gomoku-engine/src native/gomoku-engine/tests \
+            -type f \( -name '*.c' -o -name '*.h' \) -print0 | xargs -0 clang-format --dry-run --Werror
+
+      - name: Build Debug with ASan + UBSan and run CTest
+        env:
+          CC: clang
+        run: |
+          cmake -S native/gomoku-engine -B native/gomoku-engine/build-asan -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DGOMOKU_ENABLE_SANITIZERS=ON
+          cmake --build native/gomoku-engine/build-asan
+          ctest --test-dir native/gomoku-engine/build-asan --output-on-failure
+
+      - name: Build Release shared library and verify symbol exports
+        env:
+          CC: clang
+        run: |
+          cmake -S native/gomoku-engine -B native/gomoku-engine/build-release -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DGOMOKU_BUILD_TESTS=OFF
+          cmake --build native/gomoku-engine/build-release
+          echo "Exported symbols:"
+          nm -D --defined-only native/gomoku-engine/build-release/libgomoku_engine.so
+          nm -D --defined-only native/gomoku-engine/build-release/libgomoku_engine.so | grep -q ' T gomoku_engine_version$'
+          if nm -D --defined-only native/gomoku-engine/build-release/libgomoku_engine.so | grep -q 'gomoku_internal_version'; then
+            echo "ERROR: internal symbol gomoku_internal_version leaked!" >&2
+            exit 1
+          fi

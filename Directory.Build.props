@@ -1,0 +1,16 @@
+<Project>
+  <PropertyGroup>
+    <!-- Single source of truth for semantic version -->
+    <VersionPrefix>0.1.0</VersionPrefix>
+    <AndroidVersionCode>1</AndroidVersionCode>
+
+    <!-- Strict compilation and static analysis gates -->
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <Deterministic>true</Deterministic>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AnalysisLevel>latest-recommended</AnalysisLevel>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+  </PropertyGroup>
+</Project>

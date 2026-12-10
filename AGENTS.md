@@ -14,10 +14,11 @@ Operational rules, architectural boundaries, runtime invariants, and mechanical 
 - If you introduce a new architectural rule, formatting standard, or contract constraint, pair it with a mechanical check whenever feasible.
 - Never bypass quality gates (`git commit --no-verify`, `#pragma warning disable`, blanket `[ExcludeFromCodeCoverage]`, or weakening analyzer severity) to make a check pass. Fix the root cause.
 
-### 1.2 Spec-Driven Development (SDD)
-
-- Detailed design specifications live in `docs/` and are the single source of truth for data structures, state machines, edge cases, and cross-layer contracts.
-- Do not guess business rules or silently deviate from documented contracts. If a specification has a gap or contradiction, update the spec first and state the rationale explicitly.
+### 1.2 Spec-Driven Development & Bilingual Docs
+- Detailed design specifications live in `docs/` (Single Source of Truth); do not guess or silently deviate from contracts.
+- **Bilingual Trio Rule**: Any document managed by `.i18n.yaml` (`<name>.md` + `<name>.zh.md` + `<name>.i18n.yaml`) MUST update all three files in the same PR. Updating only one language is forbidden.
+- **Single-Language Files**: Root `AGENTS.md` (and `CLAUDE.md` symlink) stays single-language and concise (`<= 150` lines, `<= 1600` words); link long details to `docs/`.
+- Enforced mechanically by `python scripts/check_docs_i18n.py` (trio completeness, heading alignment, link/anchor validity, `AGENTS.md` budget).
 
 ### 1.3 Zero AI Slop
 
@@ -121,9 +122,9 @@ Quality gates are tailored to each layer's nature so they catch real defects wit
 | `native/gomoku-engine` | **CTest + ASan / UBSan** (`-fsanitize=address,undefined`) | In C11 bitboard/search code, out-of-bounds access and undefined behavior are the critical failure modes; sanitizers catch them directly. |
 
 ### 4.3 Local & CI Enforcement
-- Once the walking skeleton is in place, a single repository gate script (e.g., `scripts/verify.ps1`) runs the full check suite and exits non-zero on any failure.
-- Local Git hooks (`pre-commit`, `commit-msg`) and GitHub Actions (`.github/workflows/ci.yml`) invoke the same mechanical gates.
-- Version consistency (`scripts/check-version.ps1`) verifies Git Tag, `Directory.Build.props`, `CMakeLists.txt`, and `CHANGELOG.md` before any release.
+- Enable local hooks once after clone: `git config core.hooksPath .githooks` (`pre-commit` runs `scripts/check_docs_i18n.py`; `commit-msg` enforces Conventional Commits).
+- `python scripts/check_docs_i18n.py` runs in both `pre-commit` and `.github/workflows/ci.yml`.
+- Once the walking skeleton lands, `scripts/verify.py` and `scripts/check_version.py` enforce full build/test/coverage and release version parity.
 
 ---
 

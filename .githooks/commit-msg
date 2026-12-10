@@ -1,0 +1,15 @@
+#!/usr/bin/env sh
+set -eu
+
+MSG_FILE="$1"
+FIRST_LINE="$(head -n 1 "$MSG_FILE" | tr -d '\r')"
+
+PATTERN='^(feat|fix|docs|style|refactor|perf|test|build|ci|chore)(\([a-z0-9._/-]+\))?(!)?: .+'
+
+if ! printf '%s\n' "$FIRST_LINE" | grep -Eq "$PATTERN"; then
+  echo "ERROR: Commit message does not follow Conventional Commits." >&2
+  echo "  Received: $FIRST_LINE" >&2
+  echo "  Expected: <type>(<scope>): <summary>" >&2
+  echo "  Example : feat(core): add 17x17 sentinel board" >&2
+  exit 1
+fi
