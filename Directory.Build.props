@@ -12,5 +12,8 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <AnalysisLevel>latest-recommended</AnalysisLevel>
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+
+    <!-- .NET SDK SourceLink currently validates 40-char SHA-1 hashes and rejects SHA-256 Git repos -->
+    <EnableSourceLink>false</EnableSourceLink>
   </PropertyGroup>
 </Project>
