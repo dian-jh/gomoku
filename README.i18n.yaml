@@ -1,0 +1,35 @@
+en: README.md
+zh: README.zh.md
+sections:
+  - key: title
+    level: 1
+    en: "Gomoku"
+    zh: "Gomoku（五子棋）"
+  - key: overview
+    level: 2
+    en: "Overview"
+    zh: "项目概览"
+  - key: architecture
+    level: 2
+    en: "Architecture"
+    zh: "系统架构"
+  - key: technical-baseline
+    level: 2
+    en: "Technical Baseline"
+    zh: "技术基线"
+  - key: engineering-governance
+    level: 2
+    en: "Engineering Governance"
+    zh: "工程治理"
+  - key: local-setup
+    level: 2
+    en: "Local Setup"
+    zh: "本地开发初始化"
+  - key: project-status
+    level: 2
+    en: "Project Status"
+    zh: "项目状态"
+  - key: license
+    level: 2
+    en: "License"
+    zh: "开源协议"

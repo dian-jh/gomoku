@@ -1,5 +1,7 @@
 # Gomoku
 
+[English](./README.md) | [中文](./README.zh.md)
+
 A decoupled, cross-platform Gomoku (Five in a Row / Renju) system designed for deterministic rule enforcement, multi-algorithm AI benchmarking, and high-performance native C11 search engines.
 
 ## Overview
@@ -59,9 +61,27 @@ Key principles:
 - **Invariants before implementation**: Module boundaries, concurrency semantics, and data ownership are locked before writing feature code.
 - **Tiered verification**: Mandatory 100% per-file (line + branch) coverage on deterministic core logic (`Gomoku.Core`, `Gomoku.Ai/Managed`), integration smoke tests for native interop, `ASan/UBSan` for C11, and zero coverage-padding tests on UI/CLI glue.
 
+## Local Setup
+
+After cloning the repository, enable the version-controlled Git hooks once:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+This activates:
+- `pre-commit`: runs `python scripts/check_docs_i18n.py` and `python scripts/check_architecture.py` to block unsynced bilingual docs, broken relative links/anchors, oversized `AGENTS.md`, or architecture boundary/anti-bypass violations.
+- `commit-msg`: enforces Conventional Commits (`<type>(<scope>): <summary>`).
+
+Run all local quality gates before committing:
+
+```bash
+python scripts/verify.py
+```
+
 ## Project Status
 
-Repository initialized with project identity, engineering invariants, and agent constraints. Design specifications (`docs/`) and the walking skeleton with mechanical quality gates follow in the next commits.
+Repository initialized with project identity, engineering invariants, mechanical quality gates, walking skeleton (`Gomoku.Core`, `Gomoku.Ai`, `Gomoku.Tests`, `native/gomoku-engine`), and detailed design specifications under [docs/design.md](./docs/design.md).
 
 ## License
 
