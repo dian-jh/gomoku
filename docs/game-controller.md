@@ -103,7 +103,7 @@
 | `ControllerState State { get; }`             | `Idle                     | Playing                                                                                                                                                                                                                                                                                                                                                                                                                           | Finished`                                          | 基于`Volatile.Read` 读取当前控制器状态；UI 与业务层判定对局是否结束的唯一事实来源（SSOT） |
 | `long SessionId { get; }`                    | 当前局号                  | 基于`Interlocked.Read` 原子读取最新局号（初始为 `0`，兼容 32 位平台）                                                                                                                                                                                                                                                                                                                                                             |                                                    |                                                                                           |
 | `int MoveCount { get; }`                     | 当前步数                  | 透传`_board.MoveCount`（`Volatile.Read`）                                                                                                                                                                                                                                                                                                                                                                                         |                                                    |                                                                                           |
-| `int CurrentPlayer { get; }`                 | `1                        | 2`                                                                                                                                                                                                                                                                                                                                                                                                                                | 透传`_board.GetCurrentPlayer()`（`Volatile.Read`） |                                                                                           |
+| `int CurrentPlayer { get; }`                 | `1                        | 2`                                                                                                                                                                                                                                                                                                                                                                                                                                | 透传`_board.CurrentPlayer`（`Volatile.Read`） |                                                                                           |
 | `BoardSnapshot GetBoardSnapshot()`           | `BoardSnapshot`           | 透传`_board.CreateSnapshot()`（由 `Board` 内部轻量锁保障快照一致性）                                                                                                                                                                                                                                                                                                                                                              |                                                    |                                                                                           |
 | `ControllerStateSnapshot GetStateSnapshot()` | `ControllerStateSnapshot` | 供中途订阅、页面重建、断线重连一次性恢复视图，字段：`Seq`、`SessionId`、`State`、`Config`（含 `Rule` 与 `OpeningMoves`）、`BlackInfo` / `WhiteInfo`（`ActorDescriptor`）、`Board`（`BoardSnapshot`）、`End`（`GameEndInfo?`）。**读取顺序约束：必须最先读取 `Seq = Volatile.Read(_eventSeq)`，再读取其余字段**，保证所有 `seq <= Seq` 的事件对应的状态变更都已体现在快照中（消费协议见 [event-system.md](./event-system.md) 2.1） |                                                    |                                                                                           |
 
@@ -182,17 +182,17 @@
 为防止人类在限时局中通过反复点击已有棋子**刷新单步超时倒计时**，同时避免同一回合重复派发 `turn_started` 或丢失真实思考耗时，主循环采用两层结构。下文“存活”指 `myLoopGen == _loopGeneration` 且 `loopToken` 未取消。
 
 1. **外层回合循环**每次迭代前检查 `_state == Playing` 且存活：
-   1. 获取 `player = _board.GetCurrentPlayer()`、`actor = _actors[player]`，初始化本回合 `consecutiveInvalid = 0` 与 `rejectedMoves = []`。
+   1. 获取 `player = _board.CurrentPlayer`、`actor = _actors[player]`，初始化本回合 `consecutiveInvalid = 0` 与 `rejectedMoves = []`。
    2. 派发**一次** `turn_started`（携带 `mySessionId`），并生成本回合复用的只读快照 `turnSnapshot = _board.CreateSnapshot()`。
    3. 创建本回合复合取消源 `linkedCts`（绑定 `loopToken`；若配置了 `MoveTimeoutMs`，同时绑定本回合共享的 `timeoutCts`），记录 `turnStartTimestamp = Stopwatch.GetTimestamp()`。
 2. **内层落子尝试循环**（在同一 `linkedCts`、`turnSnapshot`、`turnStartTimestamp` 生命周期内循环，直到落子合法、终局或被取消）：
-   1. **请求落子（控制器强制截止）**：调用 `actor.RequestMoveAsync(turnSnapshot, linkedCts.Token, rejectedMoves)`，并对返回任务施加控制器侧等待：配置了时限时等待上限为本回合剩余时间（`MoveTimeoutMs - 已耗时`）且响应 `loopToken`，未配置时限时只响应 `loopToken`。Actor 忽略取消也不会拖住主循环。
+   1. **请求落子（控制器强制截止）**：计算本回合剩余时间预算 `remainingBudgetMs`（未限时为 `null`），调用 `actor.RequestMoveAsync(turnSnapshot, rejectedMoves, remainingBudgetMs, linkedCts.Token)`，并对返回任务施加控制器侧等待：配置了时限时等待上限为本回合剩余时间（`MoveTimeoutMs - 已耗时`）且响应 `loopToken`，未配置时限时只响应 `loopToken`。Actor 忽略取消也不会拖住主循环。
    2. **异常三路分流**（按顺序判定）：
       - 已不存活（外部重开/悔棋/认输/销毁）：静默退出主循环。
       - 控制器侧等待超时，或 `timeoutCts` 已触发：`CommitFinish` 判对方获胜（`reason: 'timeout'`），派发 `game_ended`、触发 `EnsureSessionShutdownAsync(mySessionId, 'finished', 'timeout')` 并退出。
       - 其他（例如 `RemoteActor` 内部 `HttpClient` 超时抛出的 `TaskCanceledException`）：向上重新抛出，交由外层兜底按 `reason: 'error'` 终局，严禁静默退出导致假死在 `Playing`。
    3. **耗时采集与超时复核**：返回后立即采集 `elapsedMs = Stopwatch.GetElapsedTime(turnStartTimestamp).TotalMilliseconds`（`double`，含本回合此前所有非法尝试与钩子耗时）。**若配置了时限且 `elapsedMs >= MoveTimeoutMs`，即使返回了坐标也按超时判负**（与上一步相同处理），保证 Benchmark 公平。随后若已不存活，丢弃坐标并退出。
-   4. **基础合法性前置校验**：`_board.CanPlaceMove(row, col)` 返回 `false` 时执行 `HandleInvalid('occupied_or_out_of_bounds')`，**不触发 `before_move` 钩子**。
+   4. **基础合法性前置校验**：`_board.CanPlaceMove(coord)` 返回 `false` 时执行 `HandleInvalid('occupied_or_out_of_bounds')`，**不触发 `before_move` 钩子**。
    5. **执行 `before_move` 钩子**（透传 `loopToken`，保证 `row`/`col` 为 `0..14` 内的空位）：钩子返回后若已不存活，静默退出；若任意钩子返回拦截，执行 `HandleInvalid(reason ?? 'blocked_by_hook')`。钩子耗时计入本回合剩余时间（不单独判负），钩子必须保持轻量。
    6. **落子提交 `CommitMove`**（见 4.6）：代际校验失败则静默退出；否则按 `PlaceMove` 结果分流：
       - `Invalid (-1)`（防御性兜底）：`HandleInvalid('occupied_or_out_of_bounds')`。
@@ -349,7 +349,7 @@ async function runLoop(sid, gen, loopToken) {
 
 以下约束由本层的正确性依赖，必须在第 4 步设计中落实：
 
-1. **`IActor.RequestMoveAsync(BoardSnapshot snapshot, CancellationToken ct, IReadOnlyList<Coord> rejectedMoves)`** 返回 `Coord`；`rejectedMoves` 为本回合已被拒绝的坐标，Actor 不得再次返回。
+1. **`IActor.RequestMoveAsync(BoardSnapshot snapshot, IReadOnlyList<Coord> rejectedMoves, int? timeBudgetMs = null, CancellationToken ct = default)`** 返回 `Coord`；`rejectedMoves` 为本回合已被拒绝的坐标，Actor 不得再次返回；`timeBudgetMs` 为本回合剩余时间预算（不限时为 `null`）。
 2. **单次调用无状态**：Actor 决策只依赖传入快照，不得依赖跨调用缓存的盘面状态（悔棋、重开后快照会回退）；如需置换表等跨调用缓存，必须以快照内容校验其有效性。
 3. **快照只读**：原生引擎入口接收标准 `15×15` 紧密盘面只读指针（如 C 的 `const uint8_t* cells`，长度固定 `225`，取值 `0/1/2`，不依赖 `Board` 内部存储布局），入口先转换并复制到引擎私有工作缓冲区（如更宽哨兵数组或 4 方向位棋盘）再搜索，严禁原地 make/unmake（同一回合的重试会复用同一快照）。
 4. **协作取消**：C 引擎必须周期性轮询 `cancelFlag` 并尽快返回；控制器虽有强制截止兜底，但未响应取消的原生线程会持续占用 CPU，影响后续对局与 Benchmark 计时。

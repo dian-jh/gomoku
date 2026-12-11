@@ -145,7 +145,7 @@ $$
 
 > 术语说明：业界（含 Gomocup）中 “Standard Gomoku” 指恰好五连，“Freestyle Gomoku” 指五连或以上，命名与之保持一致。
 
-- **`IRuleEngine` 接口契约**：
+- **`IRuleEngine` 接口契约**（`internal interface`，不对外程序集暴露 `17×17` 内部存储布局）：
   - `RuleEvalResult Evaluate(ReadOnlySpan<sbyte> grid, int lastMoveIndex, sbyte player, int moveCount)`
   - 约定在 `Board.PlaceMove` **已将当前落子写入 `grid` 并递增 `moveCount` 之后**调用，返回 `RuleEvalResult(MoveResult Result, ImmutableArray<Coord> WinningLine)`（未分胜负时为 `ImmutableArray<Coord>.Empty`）。
   - **跨层类型约定**：`Board` 内部数组与 `IRuleEngine` 使用 `sbyte`（`-1` 哨兵 / `0` 空 / `1` 黑 / `2` 白）以贴合内部哨兵扫描；跨层快照 `BoardSnapshot.Cells` 使用标准无符号 `byte`（`0` 空 / `1` 黑 / `2` 白，长度固定 `225`，无哨兵，直接兼容 C11 `const uint8_t*`）；其余对外公开 API（`GetCurrentPlayer`、`BoardSnapshot.CurrentPlayer`、`HookContext`、`GameController` 事件与方法）统一使用 `int`（`1` 黑 / `2` 白）。
@@ -178,18 +178,18 @@ $$
 
 | 方法 | 入参 | 返回值 | 行为与边界约束 |
 | :--- | :--- | :--- | :--- |
-| `CanPlaceMove(row, col)` | `0..14` 行列号 | `bool` | 轻量前置合法性校验：检查当前 `status == Playing`、`0 <= row < 15`、`0 <= col < 15` 且对应格为空位（`0`），不修改盘面。供 `GameController` 在触发 `before_move` 钩子前拦截越界或占位坐标。 |
-| `PlaceMove(row, col)` | `0..14` 行列号 | `MoveResult` | 校验状态与空位、更新盘面与历史栈、调用规则引擎判定胜负。**终局后拒绝落子并返回非法**。若规则引擎返回 `Forbidden (4)`，保留该黑子落点与历史记录，将 `status` 置为 `WhiteWin` 且 `winningLine` 保持 `ImmutableArray<Coord>.Empty`，以便 UI 渲染禁手落点。 |
+| `CanPlaceMove(coord)` | `Coord` (`0..14`) | `bool` | 轻量前置合法性校验：检查当前 `status == Playing`、`coord.IsInBounds()` 且对应格为空位（`0`），不修改盘面。供 `GameController` 在触发 `before_move` 钩子前拦截越界或占位坐标。 |
+| `PlaceMove(coord)` | `Coord` (`0..14`) | `MoveResult` | 校验状态与空位、更新盘面与历史栈、调用规则引擎判定胜负。**终局后拒绝落子并返回非法**。若规则引擎返回 `Forbidden (4)`，保留该黑子落点与历史记录，将 `status` 置为 `WhiteWin` 且 `winningLine` 保持 `ImmutableArray<Coord>.Empty`，以便 UI 渲染禁手落点。 |
 | `Undo()` | 无 | `bool` | 弹出历史栈顶并清除棋子、回退回合。**空棋盘（0 步）或已分出胜负/平局后禁止悔棋，返回 `false`**。 |
 | `Reset(rule)` | `RuleKind` | `void` | 切换本局规则引擎，清空历史、重置 `moveCount = 0`、`status = Playing`、`winningLine = ImmutableArray<Coord>.Empty`，并**仅将内部 `15×15` 区域归零（或清零后重建外圈 `-1` 哨兵），严禁直接 `Array.Clear(grid)` 抹除边界哨兵**。 |
 | `GetCell(row, col)` | `0..14` 行列号 | `0 \| 1 \| 2` | 查询指定交叉点状态；越界抛出 `ArgumentOutOfRangeException`。 |
-| `GetCurrentPlayer()` | 无 | `1 \| 2` | 返回当前执子方（基于 `Volatile.Read` 读取 `moveCount` 推算）。 |
-| `GetLastMove()` | 无 | `Coord?` | 返回最后一手坐标，用于 UI 高亮；空棋盘返回 `null`。 |
+| `CurrentPlayer`（只读属性） | 无 | `1 \| 2` | 返回当前执子方（基于 `Volatile.Read` 读取 `moveCount` 推算）。 |
+| `LastMove`（只读属性） | 无 | `Coord?` | 返回最后一手坐标，用于 UI 高亮；空棋盘返回 `null`。 |
 | `GetMoveHistory()` | 无 | `ImmutableArray<Coord>` | 按落子顺序返回全部已落子坐标（含开局手顺），供 UI 显示手数与棋谱导出。 |
 | `GetWinningLine()` | 无 | `ImmutableArray<Coord>` | 返回获胜连线全部坐标（长连返回全部连续棋子；未分胜负或禁手判负返回 `ImmutableArray<Coord>.Empty`）。 |
 | `CreateSnapshot()` | 无 | `BoardSnapshot` | 导出给 AI 与事件系统的只读轻量快照（含标准 `15×15` `byte[225]` 副本、`CurrentPlayer`、`MoveCount`、`LastMove`、`Rule`），彻底屏蔽 `Board` 内部存储布局，避免搜索或订阅者污染主棋盘。 |
 
-- **`BoardSnapshot` 结构定义**（存储无关的跨层标准协议，供 AI、UI 与事件系统只读使用，可直接对接 C11 P/Invoke）：
+- **`BoardSnapshot` 结构定义**（存储无关的跨层标准协议，公开构造函数对 `cells` 执行防御性深拷贝并校验 `currentPlayer`/`moveCount`/`lastMove` 不变式，供 AI、UI 与事件系统只读使用，可直接对接 C11 P/Invoke）：
   - `BoardSize`：`const int = 15`（棋盘边长常量）
   - `Cells`：`ReadOnlyMemory<byte>`（底层为标准 `15×15` 紧密行主序 `byte[225]` 深拷贝，索引为 `row * 15 + col`，取值 `0` 空 / `1` 黑 / `2` 白，**不含任何哨兵**；对外只读防篡改；P/Invoke 时可固定指针零拷贝传给 C 引擎的 `const uint8_t*`（长度固定 `225`），但原生侧必须先转换并复制到引擎私有工作缓冲区（如更宽哨兵数组或 4 方向位棋盘）再搜索，**严禁原地修改**，因为同一回合的非法重试会复用同一快照）
   - `GetCell(int row, int col)`：`byte`（便携只读查询方法，返回 `Cells.Span[row * 15 + col]`，越界抛出 `ArgumentOutOfRangeException`，供 UI、钩子与托管算法使用）
