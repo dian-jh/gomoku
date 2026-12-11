@@ -26,9 +26,30 @@ MANDATORY_PREFIXES = (
 BRANCH_COND_RE = re.compile(r"\((\d+)/(\d+)\)")
 
 
-def normalize_rel_path(raw_filename: str, repo_root: Path) -> str | None:
+def resolve_cobertura_sources(root: ET.Element) -> list[Path]:
+    sources: list[Path] = []
+    for src_elem in root.findall("./sources/source"):
+        text = (src_elem.text or "").strip()
+        if text:
+            sources.append(Path(text))
+    return sources
+
+
+def normalize_rel_path(
+    raw_filename: str,
+    repo_root: Path,
+    sources: list[Path] | None = None,
+) -> str | None:
     normalized = raw_filename.replace("\\", "/")
     root_posix = repo_root.resolve().as_posix().rstrip("/")
+
+    # Case 0: Cobertura <sources><source> prefix + relative filename
+    if sources:
+        for source_dir in sources:
+            candidate = (source_dir / raw_filename).resolve()
+            cand_posix = candidate.as_posix()
+            if candidate.is_file() and cand_posix.lower().startswith(root_posix.lower() + "/"):
+                return cand_posix[len(root_posix) + 1 :]
 
     # Case 1: absolute path matching repo root (case-insensitive on Windows)
     if normalized.lower().startswith(root_posix.lower() + "/"):
@@ -95,6 +116,7 @@ def main() -> int:
 
     tree = ET.parse(report_path)
     root = tree.getroot()
+    sources = resolve_cobertura_sources(root)
 
     # Merge lines & branches across multiple <class> entries sharing the same source file.
     file_lines: dict[str, dict[int, int]] = {}
@@ -102,7 +124,7 @@ def main() -> int:
 
     for cls in root.findall(".//class"):
         raw_filename = cls.attrib.get("filename", "")
-        rel_path = normalize_rel_path(raw_filename, repo_root)
+        rel_path = normalize_rel_path(raw_filename, repo_root, sources)
         if rel_path is None or not is_mandatory_file(rel_path):
             continue
 

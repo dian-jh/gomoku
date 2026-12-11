@@ -9,7 +9,7 @@
 ```text
 +-----------------------------------------------------------------------+
 |                      GameController 层 (裁判)                          |
-|    只依赖 IActor.RequestMoveAsync(snapshot, ct, rejectedMoves)         |
+|    只依赖 IActor.RequestMoveAsync(snapshot, rejectedMoves, timeBudgetMs, ct) |
 +----------------------------------+------------------------------------+
                                    | 统一异步 Pull 调用
                                    v
@@ -84,13 +84,15 @@ public interface IActor
     /// 基于只读盘面快照异步请求下一步落子坐标。
     /// </summary>
     /// <param name="snapshot">当前回合的只读棋盘快照，严禁原地修改其底层网格。</param>
-    /// <param name="ct">回合复合取消令牌（同时绑定外部中断与单步超时）。</param>
     /// <param name="rejectedMoves">本回合已被裁判或 before_move 钩子拒绝的坐标列表，Actor 不得再次返回。</param>
+    /// <param name="timeBudgetMs">可选的本回合剩余时间预算（毫秒），不限时为 null；供迭代加深 AI 做软时间管理，避免触碰硬超时。</param>
+    /// <param name="ct">回合复合取消令牌（同时绑定外部中断与单步超时）。</param>
     /// <returns>0..14 范围内的逻辑坐标。</returns>
     Task<Coord> RequestMoveAsync(
         BoardSnapshot snapshot,
-        CancellationToken ct,
-        IReadOnlyList<Coord> rejectedMoves);
+        IReadOnlyList<Coord> rejectedMoves,
+        int? timeBudgetMs = null,
+        CancellationToken ct = default);
 }
 ```
 
@@ -157,7 +159,7 @@ GameController (线程池主循环)                        IActor (Human / AI)
 
 | 方法签名 | 行为与边界约束 |
 | :--- | :--- |
-| `Task<Coord> RequestMoveAsync(BoardSnapshot snapshot, CancellationToken ct, IReadOnlyList<Coord> rejectedMoves)` | 1. 若 `ct.IsCancellationRequested`，直接返回 `Task.FromCanceled<Coord>(ct)`。<br>2. 创建 `new TaskCompletionSource<Coord>(TaskCreationOptions.RunContinuationsAsynchronously)`。<br>3. 使用 `Interlocked.CompareExchange(ref _pendingTcs, tcs, null)` 原子挂载；**若返回值非 `null`（存在未完成的并发调用），抛出 `InvalidOperationException`**（违反单回合串行契约）。<br>4. 注册 `ct.Register(...)`：触发时原子清除 `_pendingTcs`（仅当仍等于当前 `tcs`）并调用 `tcs.TrySetCanceled(ct)`。<br>5. 挂载清理逻辑确保 `tcs.Task` 无论以何种方式完成时均 `Dispose()` 该 `CancellationTokenRegistration`，防止长局内存泄漏。 |
+| `Task<Coord> RequestMoveAsync(BoardSnapshot snapshot, IReadOnlyList<Coord> rejectedMoves, CancellationToken ct = default)` | 1. 若 `ct.IsCancellationRequested`，直接返回 `Task.FromCanceled<Coord>(ct)`。<br>2. 创建 `new TaskCompletionSource<Coord>(TaskCreationOptions.RunContinuationsAsynchronously)`。<br>3. 使用 `Interlocked.CompareExchange(ref _pendingTcs, tcs, null)` 原子挂载；**若返回值非 `null`（存在未完成的并发调用），抛出 `InvalidOperationException`**（违反单回合串行契约）。<br>4. 注册 `ct.Register(...)`：触发时原子清除 `_pendingTcs`（仅当仍等于当前 `tcs`）并调用 `tcs.TrySetCanceled(ct)`。<br>5. 挂载清理逻辑确保 `tcs.Task` 无论以何种方式完成时均 `Dispose()` 该 `CancellationTokenRegistration`，防止长局内存泄漏。 |
 | `bool TrySubmitMove(Coord coord)` | 1. 通过 `Interlocked.Exchange(ref _pendingTcs, null)` 原子取出并清空当前信箱。<br>2. 若取出为 `null`（未挂起），直接丢弃并返回 `false`。<br>3. 调用并返回 `tcs.TrySetResult(coord)`（若恰好与 `ct` 取消竞争且已被取消，返回 `false`）。 |
 
 ### 3.4 关键并发与边界场景
@@ -190,8 +192,8 @@ public sealed class HumanActor : IActor
 
     public Task<Coord> RequestMoveAsync(
         BoardSnapshot snapshot,
-        CancellationToken ct,
-        IReadOnlyList<Coord> rejectedMoves)
+        IReadOnlyList<Coord> rejectedMoves,
+        CancellationToken ct = default)
     {
         if (ct.IsCancellationRequested)
             return Task.FromCanceled<Coord>(ct);
@@ -267,16 +269,20 @@ public interface ISearchEngine : IDisposable
     /// <param name="cells">标准 15×15 紧密行主序只读盘面（长度固定 225，索引为 row * 15 + col，取值 0 空 / 1 黑 / 2 白，严禁原地修改）。</param>
     /// <param name="currentPlayer">当前执子方（1 黑 / 2 白）。</param>
     /// <param name="rule">本局规则（Freestyle / Standard / Renju）。</param>
+    /// <param name="lastMove">上一手逻辑坐标（空盘为 null），便于局部邻域启发式与开局库快速响应。</param>
     /// <param name="rejectedMoves">本回合禁选点，返回的坐标不得包含在其中。</param>
-    /// <param name="ct">协作取消令牌；触发时应尽快中止搜索并抛出 OperationCanceledException。</param>
+    /// <param name="timeBudgetMs">可选的本回合剩余时间预算（毫秒），不限时为 null。</param>
     /// <param name="onProgress">可选进度回调；为 null 时无需上报。</param>
+    /// <param name="ct">协作取消令牌；触发时应尽快中止搜索并抛出 OperationCanceledException。</param>
     Coord Search(
         ReadOnlySpan<byte> cells,
         int currentPlayer,
         RuleKind rule,
+        Coord? lastMove,
         IReadOnlyList<Coord> rejectedMoves,
-        CancellationToken ct,
-        Action<SearchProgress>? onProgress = null);
+        int? timeBudgetMs = null,
+        Action<SearchProgress>? onProgress = null,
+        CancellationToken ct = default);
 }
 ```
 
@@ -317,7 +323,7 @@ public interface ISearchEngine : IDisposable
    - 获取门闩后二次检查 `_disposed`（若在等待门闩期间被销毁，释放门闩并抛 `ObjectDisposedException`）。
 3. **线程池执行搜索**：
    - 构造可选进度回调 `onProgress`：仅当 `_eventBus != null` 时启用，内部对 `_eventBus.Emit("ai:search_progress", progress)` 做异常隔离（吞掉订阅者异常并记日志，绝不中断搜索）。
-   - 在 `try` 块中通过 `await Task.Run(() => _engine.Search(snapshot.Cells.Span, snapshot.CurrentPlayer, snapshot.Rule, rejectedMoves, ct, onProgress), CancellationToken.None).ConfigureAwait(false)` 零拷贝裁剪并投递到线程池执行（`snapshot.Cells.Span` 在委托内部获取以避免捕获 `ref struct`；`Task.Run` 自身传 `CancellationToken.None`，确保只要进入 `try` 就由内部 `ct` 统一控制取消并走 `finally` 释放门闩）。
+   - 在 `try` 块中通过 `await Task.Run(() => _engine.Search(snapshot.Cells.Span, snapshot.CurrentPlayer, snapshot.Rule, snapshot.LastMove, rejectedMoves, timeBudgetMs, onProgress, ct), CancellationToken.None).ConfigureAwait(false)` 零拷贝裁剪并投递到线程池执行（`snapshot.Cells.Span` 在委托内部获取以避免捕获 `ref struct`；`Task.Run` 自身传 `CancellationToken.None`，确保只要进入 `try` 就由内部 `ct` 统一控制取消并走 `finally` 释放门闩）。
 4. **结果与取消复核**：
    - 搜索返回后先调用 `ct.ThrowIfCancellationRequested()`（兜底处理某些原生引擎在检测到取消后仅返回无效坐标而非抛异常的情况）。
    - 返回 `Coord`。
@@ -361,7 +367,7 @@ MVP 阶段**不实现**联机对战，本节仅锁定架构边界，确保未来
 
 | 序号 | `GameController` 移交约束 | 本层落地点 |
 | :---: | :--- | :--- |
-| 1 | `IActor.RequestMoveAsync(snapshot, ct, rejectedMoves)` 返回 `Coord` 且不重复返回 `rejectedMoves` | 第 2.1、2.2 节（`IActor` 签名与不变量 3）、第 4.2 节（透传给 `ISearchEngine`） |
+| 1 | `IActor.RequestMoveAsync(snapshot, rejectedMoves, timeBudgetMs, ct)` 返回 `Coord` 且不重复返回 `rejectedMoves` | 第 2.1、2.2 节（`IActor` 签名与不变量 3）、第 4.2 节（透传给 `ISearchEngine`） |
 | 2 | 单次调用无状态，兼容悔棋/重开后的快照回退 | 第 2.2 节（不变量 1：以当次 `snapshot` 为唯一真相） |
 | 3 | 快照只读，原生引擎严禁原地 make/unmake | 第 2.2 节（不变量 2）、第 4.6 节（约束 1：先拷贝至私有工作区） |
 | 4 | 协作取消，原生引擎周期性轮询取消标志尽快返回 | 第 2.2 节（不变量 4）、第 4.4、4.6 节（约束 2 + `ct` 复核） |

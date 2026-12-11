@@ -40,8 +40,8 @@
 | :--- | :--- | :--- |
 | `game_started` | 开新局或重开初始化完成、`_state` 已置为 `Playing` 后、启动主循环前（保证订阅者回调中读到 `State == Playing`）。**消费方必须据此完整重建视图** | `previousSessionId`（无前局为 `0`）, `blackName`, `whiteName`, `blackType`, `whiteType`, `rule`, `openingMoves`, `moveTimeoutMs?`, `isReset` |
 | `turn_started` | 每个新回合开始、首次向当前 `Actor` 发起 `RequestMove` 之前（同一回合内非法落子重试不重复派发；开局手顺不派发） | `player` (`1\|2`), `actorType` (`human\|ai\|remote`), `moveCount` |
-| `move_applied` | 落子提交成功后（终局前必发，确保 UI 渲染最后一子；开局手顺不派发） | `player`, `row`, `col`, `moveCount`, `elapsedMs`（浮点毫秒 `double`，保留亚毫秒精度） |
-| `invalid_move` | `Board.CanPlaceMove` / `Board.PlaceMove` 校验不通过或被 `before_move` 钩子拦截时 | `player`, `row`, `col`, `reason` |
+| `move_applied` | 落子提交成功后（终局前必发，确保 UI 渲染最后一子；开局手顺不派发） | `player`, `move` (`Coord`), `moveCount`, `elapsedMs`（浮点毫秒 `double`，保留亚毫秒精度） |
+| `invalid_move` | `Board.CanPlaceMove` / `Board.PlaceMove` 校验不通过或被 `before_move` 钩子拦截时 | `player`, `move` (`Coord`), `reason` |
 | `undo_performed` | `UndoAsync` 成功回退棋盘后 | `steps` (`1\|2`), `snapshot`（回退后的只读 `BoardSnapshot`） |
 | `game_ended` | 五连胜出、满盘平局、认输、单步超时、黑棋禁手、非人类（AI/Remote）非法落子判负或不可恢复异常后 | `winner` (`0`平/无胜者/`1`黑/`2`白), `reason` (`five_in_a_row\|draw\|resign\|timeout\|forbidden\|illegal_move\|error`), `winningLine`, `totalMoves`, `detail?` |
 | `game_aborted` | 未终局的活跃局被强行中止时，在该局 `game_shutdown` 之前派发：被 `StartNewGame` / `Reset` 取代（`restarted`）、`RunMatch` 被外部 `ct` 取消（`cancelled`）、控制器销毁（`disposed`） | `abortReason` (`restarted\|cancelled\|disposed`), `totalMoves` |
@@ -79,13 +79,13 @@ type GameEvent = Meta & (
 | 钩子名称 | 触发位置 | 入参 `payload` | 返回控制结果 | 典型应用 |
 | :--- | :--- | :--- | :--- | :--- |
 | `before_game_start` | 开新局或重开时重置棋盘并落入开局手顺后、派发 `game_started` 与启动主循环前 | `blackInfo`, `whiteInfo`（只读 `ActorDescriptor(Name, Type)`，不暴露可变 `IActor` 实例）, `config`, `isReset` | `void` (`ValueTask`) | 插件重置每局计数（如悔棋次数归零、打开本局棋谱缓冲区） |
-| `before_move` | `Actor` 返回坐标且通过 `Board.CanPlaceMove(row, col)` 基础合法性校验后、落子提交前（**保证传给钩子的 `row`/`col` 位于 `0..14` 且对应格为空位**） | `player`, `row`, `col`, `moveCount` | `HookResult` (`{ block?: boolean; reason?: string }`) | 单点落子约束：首手限天元、指定开局的落点范围限制、教学禁区、防作弊拦截。**注意**：三手交换、五手 N 打等需要交换执子方或提交多个候选点的开局规则无法用本钩子表达，留待后续独立的开局协议设计 |
+| `before_move` | `Actor` 返回坐标且通过 `Board.CanPlaceMove(coord)` 基础合法性校验后、落子提交前（**保证传给钩子的 `move` 位于 `0..14` 且对应格为空位**） | `player`, `move` (`Coord`), `moveCount` | `HookResult` (`{ block?: boolean; reason?: string }`) | 单点落子约束：首手限天元、指定开局的落点范围限制、教学禁区、防作弊拦截。**注意**：三手交换、五手 N 打等需要交换执子方或提交多个候选点的开局规则无法用本钩子表达，留待后续独立的开局协议设计 |
 | `before_undo` | 悔棋策略阶段一预检通过后、中断循环回退棋盘前（`payload` 与 `ctx` 中的 `moveCount`/`currentPlayer` 复用阶段一同一次 `Volatile.Read` 采样结果，保证两者一致） | `estimatedSteps`, `currentPlayer`, `moveCount` | `HookResult` (`{ block?: boolean; reason?: string }`) | 扩展“每局最多悔棋 3 次”等外围规则，无需改控制器核心（注：`estimatedSteps` 为预检步数，实际回退步数以 `undo_performed` 为准） |
 | `game_shutdown` | 对局进入 `Finished`；或中途被 `Reset` / `StartNewGame` 强行中止、`RunMatch` 被外部 `ct` 取消（以上为 `aborted`，且在对应 `game_aborted` 事件之后）；或控制器 `DisposeAsync` 时 | `sessionId`, `shutdownReason` (`'finished' \| 'aborted' \| 'disposed'`), `endReason?` | `void` (`ValueTask`) | 清理资源、落盘保存棋谱或统计日志。**强保证：每个已启动的 `sessionId` 有且仅有一次 `game_shutdown`** |
 
 ### 3.2 `HookContext` 上下文与 `HookResult` 契约（对标 `pi` Extension Context）
 
-所有 `on` 处理器除接收专属 `payload` 外，统一接收只读上下文 `ctx: HookContext`，使扩展插件无需持有 `GameController` 或 `Board` 的可变引用即可完成校验与外围联动：
+所有 `on` 处理器除接收专属 `payload` 外，统一接收零分配只读上下文 `ctx: HookContext`（C# `readonly record struct`），使扩展插件无需持有 `GameController` 或 `Board` 的可变引用即可完成校验与外围联动：
 
 | 字段 / 方法 | 类型（C#） | 说明 |
 | :--- | :--- | :--- |
@@ -176,5 +176,5 @@ const off = controller.events.on('ai:search_progress', (data) => { /* 断言为�
 | `subscribe` / `on` / `events.on` 返回值 | 返回 `IDisposable`，调用 `Dispose()` 即取消注册（支持幂等多次调用，事件系统被清空后调用亦安全） |
 | `before_move` / `before_undo` 钩子 | `Func<TPayload, HookContext, ValueTask<HookResult>>`，其中 `HookResult` 为 `readonly record struct HookResult(bool IsBlocked, string? Reason = null)` |
 | `before_game_start` / `game_shutdown` 钩子 | `Func<TPayload, HookContext, ValueTask>` |
-| `events.on / emit` 类型安全增强 | 底层总线使用 `string channel` + `object? payload`，同时提供轻量泛型包装 `EventChannel<T>(string Name)` 供发送方与订阅方复用，避免手工强转出错 |
+| `events.on / emit` 类型安全增强 | 底层总线接口 `ICustomEventBus` 在 C# 中精简为 `Subscribe(string, Action<object?>)` 与 `Emit(string, object?)` 两个原语（规避 `CA1716` 保留关键字 `On`），并通过 `CustomEventBusExtensions` 提供面向 `EventChannel<T>(string Name)` 的强类型扩展方法，确保所有实现共享一致的路由与类型校验语义 |
 | 回调线程 | 事件系统保持**零 UI 框架依赖、线程无关**；回调线程**不确定**（`game_started` / `undo_performed` 等在发起指令的线程上派发，`move_applied` 等在线程池上派发），MAUI / Blazor 订阅者自行切回主线程刷新（如 `MainThread.BeginInvokeOnMainThread`） |
