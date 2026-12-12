@@ -308,7 +308,7 @@ public interface ISearchEngine : IDisposable
 | `Type` | `ActorType` | 恒返回 `ActorType.Ai` |
 | `_engine` | `ISearchEngine` | 注入的底层算法实现 |
 | `_searchGate` | `SemaphoreSlim(1, 1)` | **单槽异步门闩**，确保同一时刻最多只有一个搜索进入 `_engine` |
-| `_eventBus` | `ICustomEventBus?` | 可选注入的第三层自定义事件总线，用于向 `ai:search_progress` 推送调试进度 |
+| `_onProgress` | `Action<SearchProgress>?` | 可选注入的搜索进度回调（宿主可按需桥接至第三层事件总线 `ai:search_progress`），避免 `AIActor` 直接耦合事件总线 |
 | `_ownsEngine` | `bool` | 标记 `AIActor.Dispose()` 时是否级联释放 `_engine`（默认 `true`） |
 | `_disposed` | `int` | 原子销毁标记（`0` 活跃 / `1` 已销毁） |
 
@@ -322,7 +322,7 @@ public interface ISearchEngine : IDisposable
    - **效果**：若上一次被取消的旧搜索尚未完全退出，新请求会在此处安全等待，**且受新回合的 `ct` 约束**——即便旧搜索因引擎 Bug 彻底卡死，新请求也能被新 `ct` 正常取消而不会死锁。
    - 获取门闩后二次检查 `_disposed`（若在等待门闩期间被销毁，释放门闩并抛 `ObjectDisposedException`）。
 3. **线程池执行搜索**：
-   - 构造可选进度回调 `onProgress`：仅当 `_eventBus != null` 时启用，内部对 `_eventBus.Emit("ai:search_progress", progress)` 做异常隔离（吞掉订阅者异常并记日志，绝不中断搜索）。
+   - 构造可选进度回调 `progressCallback`：仅当 `_onProgress != null` 时启用，内部对 `_onProgress(progress)` 做异常隔离（吞掉订阅者异常，绝不中断搜索）。
    - 在 `try` 块中通过 `await Task.Run(() => _engine.Search(snapshot.Cells.Span, snapshot.CurrentPlayer, snapshot.Rule, snapshot.LastMove, rejectedMoves, timeBudgetMs, onProgress, ct), CancellationToken.None).ConfigureAwait(false)` 零拷贝裁剪并投递到线程池执行（`snapshot.Cells.Span` 在委托内部获取以避免捕获 `ref struct`；`Task.Run` 自身传 `CancellationToken.None`，确保只要进入 `try` 就由内部 `ct` 统一控制取消并走 `finally` 释放门闩）。
 4. **结果与取消复核**：
    - 搜索返回后先调用 `ct.ThrowIfCancellationRequested()`（兜底处理某些原生引擎在检测到取消后仅返回无效坐标而非抛异常的情况）。
