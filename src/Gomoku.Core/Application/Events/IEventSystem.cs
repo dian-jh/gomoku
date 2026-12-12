@@ -1,7 +1,7 @@
 namespace Gomoku.Core.Application.Events;
 
 /// <summary>
-/// Three-tier event system contract exposing the read-only event stream, interceptable lifecycle hooks, and custom pub/sub bus.
+/// Three-tier event system contract exposing the read-only event stream, open lifecycle hook table, and custom pub/sub bus.
 /// </summary>
 public interface IEventSystem
 {
@@ -16,22 +16,18 @@ public interface IEventSystem
     IDisposable Subscribe(Action<GameEvent> listener);
 
     /// <summary>
-    /// Registers a handler invoked before a match session starts.
+    /// Registers a handler for a non-interceptable lifecycle hook.
     /// </summary>
-    IDisposable OnBeforeGameStart(Func<BeforeGameStartPayload, HookContext, ValueTask> handler);
+    IDisposable RegisterHook<TPayload>(
+        NotificationHook<TPayload> hook,
+        Func<TPayload, HookContext, ValueTask> handler)
+        where TPayload : notnull;
 
     /// <summary>
-    /// Registers an interceptable handler invoked before a candidate move is committed.
+    /// Registers a handler for an interceptable lifecycle hook.
     /// </summary>
-    IDisposable OnBeforeMove(Func<BeforeMovePayload, HookContext, ValueTask<HookResult>> handler);
-
-    /// <summary>
-    /// Registers an interceptable handler invoked before an undo operation is applied.
-    /// </summary>
-    IDisposable OnBeforeUndo(Func<BeforeUndoPayload, HookContext, ValueTask<HookResult>> handler);
-
-    /// <summary>
-    /// Registers a handler invoked once when a match session shuts down.
-    /// </summary>
-    IDisposable OnGameShutdown(Func<GameShutdownPayload, HookContext, ValueTask> handler);
+    IDisposable RegisterHook<TPayload>(
+        InterceptableHook<TPayload> hook,
+        Func<TPayload, HookContext, ValueTask<HookResult>> handler)
+        where TPayload : notnull;
 }

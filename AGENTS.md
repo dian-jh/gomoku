@@ -27,6 +27,9 @@ Operational rules, architectural boundaries, runtime invariants, and mechanical 
 - **No warning suppression or unsafe shortcuts**: Keep `<Nullable>enable</Nullable>` and `<TreatWarningsAsErrors>true</TreatWarningsAsErrors>` clean without `!` null-forgiving abuse or suppressed compiler warnings.
 - **Direct, factual prose**: Keep docs, comments, and commit messages concise and technical. Avoid filler, marketing language, or decorative emojis.
 
+### 1.4 Test-Driven Development (Red -> Green)
+- Develop features and bug fixes using a strict **Red -> Green -> Refactor** TDD loop: write a failing test first (**Red**), implement the minimal code to make it pass (**Green**), then refactor while keeping all tests green.
+
 ---
 
 ## 2. Repository Structure & Dependency Boundaries
@@ -131,6 +134,7 @@ Quality gates are tailored to each layer's nature so they catch real defects wit
 ## 5. Git & Workflow Conventions
 
 - **Branching**: `main` must always build cleanly and pass all gates. Use short-lived branches (`feat/<name>`, `fix/<name>`, `docs/<name>`). Never force-push to `main`.
+- **Atomic Commits**: Every commit MUST be a single, self-contained logical change that builds and passes all gates on its own. Never bundle unrelated features, fixes, or refactors into one commit.
 - **Conventional Commits**: `<type>(<scope>): <summary>`
   - Allowed types: `feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `ci`, `chore`, `build`.
   - Example: `feat(core): implement 17x17 sentinel Board and FreestyleRuleEngine`.

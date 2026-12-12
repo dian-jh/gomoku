@@ -13,8 +13,10 @@ public static class CustomEventBusExtensions
         this ICustomEventBus bus,
         EventChannel<T> channel,
         Action<T> handler)
+        where T : notnull
     {
         ArgumentNullException.ThrowIfNull(bus);
+        ArgumentException.ThrowIfNullOrWhiteSpace(channel.Name);
         ArgumentNullException.ThrowIfNull(handler);
 
         return bus.Subscribe(channel.Name, payload =>
@@ -34,8 +36,11 @@ public static class CustomEventBusExtensions
     /// Emits a strongly typed payload to all subscribers on the specified <see cref="EventChannel{T}"/>.
     /// </summary>
     public static void Emit<T>(this ICustomEventBus bus, EventChannel<T> channel, T payload)
+        where T : notnull
     {
         ArgumentNullException.ThrowIfNull(bus);
+        ArgumentException.ThrowIfNullOrWhiteSpace(channel.Name);
+        ArgumentNullException.ThrowIfNull(payload);
         bus.Emit(channel.Name, payload);
     }
 }
