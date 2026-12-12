@@ -373,6 +373,49 @@ public sealed class EventContractsTests
         Assert.Throws<ArgumentNullException>(() => nullBus!.Subscribe(channel, _ => { }));
         Assert.Throws<ArgumentNullException>(() => bus.Subscribe(channel, null!));
         Assert.Throws<ArgumentNullException>(() => nullBus!.Emit(channel, expected));
+        Assert.Throws<ArgumentNullException>(() => bus.Emit(channel, null!));
+
+        Assert.Throws<ArgumentNullException>(() => new EventChannel<SearchProgress>(null!));
+        Assert.Throws<ArgumentException>(() => new EventChannel<SearchProgress>(string.Empty));
+        Assert.Throws<ArgumentException>(() => new EventChannel<SearchProgress>("   "));
+
+        EventChannel<SearchProgress> defaultChannel = default;
+        Assert.Throws<ArgumentNullException>(() => bus.Subscribe(defaultChannel, _ => { }));
+        Assert.Throws<ArgumentNullException>(() => bus.Emit(defaultChannel, expected));
+    }
+
+    [Fact]
+    public void HookDescriptors_AndGameHooks_ValidateNamesAndSupportOpenRegistration()
+    {
+        Assert.Equal("before_game_start", GameHooks.BeforeGameStart.Name);
+        Assert.Equal("before_move", GameHooks.BeforeMove.Name);
+        Assert.Equal("before_undo", GameHooks.BeforeUndo.Name);
+        Assert.Equal("game_shutdown", GameHooks.GameShutdown.Name);
+
+        Assert.Equal(new NotificationHook<BeforeGameStartPayload>("before_game_start"), GameHooks.BeforeGameStart);
+        Assert.Equal(new InterceptableHook<BeforeMovePayload>("before_move"), GameHooks.BeforeMove);
+        Assert.NotEqual(new NotificationHook<BeforeGameStartPayload>("custom:start"), GameHooks.BeforeGameStart);
+        Assert.NotEqual(new InterceptableHook<BeforeMovePayload>("custom:move"), GameHooks.BeforeMove);
+
+        Assert.Throws<ArgumentNullException>(() => new NotificationHook<BeforeGameStartPayload>(null!));
+        Assert.Throws<ArgumentException>(() => new NotificationHook<BeforeGameStartPayload>(string.Empty));
+        Assert.Throws<ArgumentException>(() => new NotificationHook<BeforeGameStartPayload>("   "));
+
+        Assert.Throws<ArgumentNullException>(() => new InterceptableHook<BeforeMovePayload>(null!));
+        Assert.Throws<ArgumentException>(() => new InterceptableHook<BeforeMovePayload>(string.Empty));
+        Assert.Throws<ArgumentException>(() => new InterceptableHook<BeforeMovePayload>("   "));
+
+        var registeredHooks = new List<string>();
+        IEventSystem eventSystem = new RecordingEventSystem(registeredHooks);
+
+        using IDisposable startSub = eventSystem.RegisterHook(GameHooks.BeforeGameStart, (_, _) => ValueTask.CompletedTask);
+        using IDisposable moveSub = eventSystem.RegisterHook(GameHooks.BeforeMove, (_, _) => ValueTask.FromResult(HookResult.Allow));
+        using IDisposable undoSub = eventSystem.RegisterHook(GameHooks.BeforeUndo, (_, _) => ValueTask.FromResult(HookResult.Block("limit")));
+        using IDisposable shutdownSub = eventSystem.RegisterHook(GameHooks.GameShutdown, (_, _) => ValueTask.CompletedTask);
+
+        Assert.Equal(
+            ["before_game_start", "before_move", "before_undo", "game_shutdown"],
+            registeredHooks);
     }
 
     private static BoardSnapshot CreateEmptySnapshot() =>
@@ -411,5 +454,30 @@ public sealed class EventContractsTests
     private sealed class ActionDisposable(Action onDispose) : IDisposable
     {
         public void Dispose() => onDispose();
+    }
+
+    private sealed class RecordingEventSystem(List<string> registeredHooks) : IEventSystem
+    {
+        public ICustomEventBus Events { get; } = new InMemoryCustomEventBus();
+
+        public IDisposable Subscribe(Action<GameEvent> listener) => new ActionDisposable(() => { });
+
+        public IDisposable RegisterHook<TPayload>(
+            NotificationHook<TPayload> hook,
+            Func<TPayload, HookContext, ValueTask> handler)
+            where TPayload : notnull
+        {
+            registeredHooks.Add(hook.Name);
+            return new ActionDisposable(() => { });
+        }
+
+        public IDisposable RegisterHook<TPayload>(
+            InterceptableHook<TPayload> hook,
+            Func<TPayload, HookContext, ValueTask<HookResult>> handler)
+            where TPayload : notnull
+        {
+            registeredHooks.Add(hook.Name);
+            return new ActionDisposable(() => { });
+        }
     }
 }

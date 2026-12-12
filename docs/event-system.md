@@ -174,7 +174,7 @@ const off = controller.events.on('ai:search_progress', (data) => { /* 断言为�
 | :--- | :--- |
 | `GameEvent` 判别联合 | `abstract record GameEvent(long Seq, long SessionId, long TimestampMs)` + `sealed record` 子类；`TimestampMs` 使用 `Environment.TickCount64`；`MoveAppliedEvent.ElapsedMs` 使用 `double`（`Stopwatch.GetElapsedTime(...).TotalMilliseconds`，防止极速 C 引擎 Benchmark 统计截断为 0）；`WinningLine` / `OpeningMoves` 使用 `ImmutableArray<Coord>`，**一律使用 `ImmutableArray<Coord>.Empty` 表示空集合，禁止出现 `default`（`IsDefault` 状态枚举时会抛异常）**；消费方用 `switch (ev)` 模式匹配分发 |
 | `subscribe` / `on` / `events.on` 返回值 | 返回 `IDisposable`，调用 `Dispose()` 即取消注册（支持幂等多次调用，事件系统被清空后调用亦安全） |
-| `before_move` / `before_undo` 钩子 | `Func<TPayload, HookContext, ValueTask<HookResult>>`，其中 `HookResult` 为 `readonly record struct HookResult(bool IsBlocked, string? Reason = null)` |
-| `before_game_start` / `game_shutdown` 钩子 | `Func<TPayload, HookContext, ValueTask>` |
+| `before_move` / `before_undo` 钩子 | 通过开放钩子原语 `IEventSystem.RegisterHook(InterceptableHook<TPayload>, Func<TPayload, HookContext, ValueTask<HookResult>>)` 注册（内置描述符位于 `GameHooks.BeforeMove` / `GameHooks.BeforeUndo`），其中 `HookResult` 为 `readonly record struct HookResult(bool IsBlocked, string? Reason = null)` |
+| `before_game_start` / `game_shutdown` 钩子 | 通过开放钩子原语 `IEventSystem.RegisterHook(NotificationHook<TPayload>, Func<TPayload, HookContext, ValueTask>)` 注册（内置描述符位于 `GameHooks.BeforeGameStart` / `GameHooks.GameShutdown`），规避 `CA1716` 保留关键字 `On` 并允许无需修改 `IEventSystem` 接口即可扩展新钩子 |
 | `events.on / emit` 类型安全增强 | 底层总线接口 `ICustomEventBus` 在 C# 中精简为 `Subscribe(string, Action<object?>)` 与 `Emit(string, object?)` 两个原语（规避 `CA1716` 保留关键字 `On`），并通过 `CustomEventBusExtensions` 提供面向 `EventChannel<T>(string Name)` 的强类型扩展方法，确保所有实现共享一致的路由与类型校验语义 |
 | 回调线程 | 事件系统保持**零 UI 框架依赖、线程无关**；回调线程**不确定**（`game_started` / `undo_performed` 等在发起指令的线程上派发，`move_applied` 等在线程池上派发），MAUI / Blazor 订阅者自行切回主线程刷新（如 `MainThread.BeginInvokeOnMainThread`） |
