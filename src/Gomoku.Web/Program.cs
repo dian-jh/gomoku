@@ -4,6 +4,7 @@ using Gomoku.Core.Application.Controller;
 using Gomoku.Web.Components;
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
+builder.WebHost.UseStaticWebAssets();
 
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
