@@ -46,6 +46,37 @@ public sealed record MatchConfig
     /// </summary>
     public int LoopExitGraceMs { get; init; } = 2000;
 
+    /// <summary>
+    /// Validates basic numeric invariants of this configuration.
+    /// </summary>
+    /// <param name="paramName">Optional caller parameter name used in thrown exceptions.</param>
+    public void Validate(string? paramName = null)
+    {
+        if (MoveTimeoutMs is <= 0)
+        {
+            throw new ArgumentOutOfRangeException(
+                paramName ?? nameof(MoveTimeoutMs),
+                MoveTimeoutMs,
+                "MatchConfig.MoveTimeoutMs must be greater than zero when specified.");
+        }
+
+        if (MaxAiInvalidRetries < 0)
+        {
+            throw new ArgumentOutOfRangeException(
+                paramName ?? nameof(MaxAiInvalidRetries),
+                MaxAiInvalidRetries,
+                "MatchConfig.MaxAiInvalidRetries cannot be negative.");
+        }
+
+        if (LoopExitGraceMs <= 0)
+        {
+            throw new ArgumentOutOfRangeException(
+                paramName ?? nameof(LoopExitGraceMs),
+                LoopExitGraceMs,
+                "MatchConfig.LoopExitGraceMs must be greater than zero.");
+        }
+    }
+
     public bool Equals(MatchConfig? other)
     {
         if (other is null)

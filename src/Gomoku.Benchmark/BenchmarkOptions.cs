@@ -26,26 +26,7 @@ public sealed record BenchmarkOptions
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(maxConcurrency, 0);
 
         MatchConfig resolvedConfig = matchConfig ?? new MatchConfig();
-        if (resolvedConfig.MoveTimeoutMs is <= 0)
-        {
-            throw new ArgumentOutOfRangeException(
-                nameof(matchConfig),
-                "MatchConfig.MoveTimeoutMs must be greater than zero when specified.");
-        }
-
-        if (resolvedConfig.MaxAiInvalidRetries < 0)
-        {
-            throw new ArgumentOutOfRangeException(
-                nameof(matchConfig),
-                "MatchConfig.MaxAiInvalidRetries cannot be negative.");
-        }
-
-        if (resolvedConfig.LoopExitGraceMs <= 0)
-        {
-            throw new ArgumentOutOfRangeException(
-                nameof(matchConfig),
-                "MatchConfig.LoopExitGraceMs must be greater than zero.");
-        }
+        resolvedConfig.Validate(nameof(matchConfig));
 
         GameCount = gameCount;
         MaxConcurrency = maxConcurrency;

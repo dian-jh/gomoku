@@ -7,7 +7,7 @@ namespace Gomoku.Core.Application.Actors;
 /// Managed scheduling shell wrapping an <see cref="ISearchEngine"/> with thread-pool dispatch,
 /// single-slot reentrancy protection, cancellation bridging, and safe disposal.
 /// </summary>
-public sealed class AIActor : IActor, IDisposable, IAsyncDisposable
+public sealed class AIActor : IActor, ISearchEngineLifecycle, IDisposable, IAsyncDisposable
 {
     private readonly ISearchEngine _engine;
     private readonly SemaphoreSlim _searchGate = new(1, 1);
@@ -74,15 +74,20 @@ public sealed class AIActor : IActor, IDisposable, IAsyncDisposable
             try
             {
                 move = await Task.Run(
-                    () => _engine.Search(
-                        snapshot.Cells.Span,
-                        snapshot.CurrentPlayer,
-                        snapshot.Rule,
-                        snapshot.LastMove,
-                        rejectedMoves,
-                        timeBudgetMs,
-                        progressCallback,
-                        ct),
+                    () =>
+                    {
+                        var request = new SearchRequest(
+                            snapshot.Cells.Span,
+                            snapshot.CurrentPlayer,
+                            snapshot.MoveCount,
+                            snapshot.Rule,
+                            snapshot.LastMove,
+                            rejectedMoves,
+                            timeBudgetMs,
+                            progressCallback,
+                            ct);
+                        return _engine.Search(in request);
+                    },
                     CancellationToken.None).ConfigureAwait(false);
             }
             catch (OperationCanceledException ex) when (ct.IsCancellationRequested && ex.CancellationToken != ct)
@@ -92,6 +97,28 @@ public sealed class AIActor : IActor, IDisposable, IAsyncDisposable
 
             ct.ThrowIfCancellationRequested();
             return move;
+        }
+        finally
+        {
+            _searchGate.Release();
+        }
+    }
+
+    /// <inheritdoc />
+    public void OnNewGame(RuleKind rule)
+    {
+        if (Volatile.Read(ref _disposed) != 0 || _engine is not ISearchEngineLifecycle lifecycle)
+        {
+            return;
+        }
+
+        _searchGate.Wait();
+        try
+        {
+            if (Volatile.Read(ref _disposed) == 0)
+            {
+                lifecycle.OnNewGame(rule);
+            }
         }
         finally
         {

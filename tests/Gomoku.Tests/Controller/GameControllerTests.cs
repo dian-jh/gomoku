@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using Gomoku.Core.Application.Actors;
 using Gomoku.Core.Application.Controller;
@@ -238,9 +239,9 @@ public sealed class GameControllerTests
         await using var controller = new GameController();
         Assert.False(await controller.ResetAsync());
 
-        var events = new List<GameEvent>();
+        var events = new ConcurrentQueue<GameEvent>();
         var shutdowns = new List<GameShutdownPayload>();
-        using IDisposable sub = controller.Subscribe(ev => events.Add(ev));
+        using IDisposable sub = controller.Subscribe(events.Enqueue);
         using IDisposable hook = controller.RegisterHook(GameHooks.GameShutdown, (p, _) =>
         {
             shutdowns.Add(p);

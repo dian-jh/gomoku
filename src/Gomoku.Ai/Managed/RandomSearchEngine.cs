@@ -26,25 +26,19 @@ public sealed class RandomSearchEngine : ISearchEngine
     }
 
     /// <inheritdoc />
-    public Coord Search(
-        ReadOnlySpan<byte> cells,
-        int currentPlayer,
-        RuleKind rule,
-        Coord? lastMove,
-        IReadOnlyList<Coord> rejectedMoves,
-        int? timeBudgetMs = null,
-        Action<SearchProgress>? onProgress = null,
-        CancellationToken ct = default)
+    public Coord Search(in SearchRequest request)
     {
-        ct.ThrowIfCancellationRequested();
-        ArgumentNullException.ThrowIfNull(rejectedMoves);
+        request.CancellationToken.ThrowIfCancellationRequested();
+        ArgumentNullException.ThrowIfNull(request.RejectedMoves);
 
+        ReadOnlySpan<byte> cells = request.Cells;
         if (cells.Length != CellCount)
         {
-            throw new ArgumentException($"Board cell span must contain exactly {CellCount} elements.", nameof(cells));
+            throw new ArgumentException($"Board cell span must contain exactly {CellCount} elements.", nameof(request));
         }
 
         Span<bool> rejectedMask = stackalloc bool[CellCount];
+        IReadOnlyList<Coord> rejectedMoves = request.RejectedMoves;
         for (int i = 0; i < rejectedMoves.Count; i++)
         {
             Coord rejected = rejectedMoves[i];

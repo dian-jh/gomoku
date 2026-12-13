@@ -23,7 +23,8 @@ public sealed class SearchStrategyFactoryTests
         Assert.IsType<RandomSearchEngine>(engine);
 
         byte[] cells = new byte[Coord.StandardBoardSize * Coord.StandardBoardSize];
-        Coord move = engine.Search(cells, currentPlayer: 1, RuleKind.Freestyle, lastMove: null, rejectedMoves: []);
+        var request = new SearchRequest(cells, currentPlayer: 1, moveCount: 0, RuleKind.Freestyle, lastMove: null, rejectedMoves: []);
+        Coord move = engine.Search(in request);
         Assert.True(move.IsInBounds());
     }
 
@@ -34,8 +35,9 @@ public sealed class SearchStrategyFactoryTests
         using ISearchEngine engineB = SearchStrategyFactory.Create(SearchStrategyKind.Random, seed: 99);
         byte[] cells = new byte[Coord.StandardBoardSize * Coord.StandardBoardSize];
 
-        Coord moveA = engineA.Search(cells, currentPlayer: 1, RuleKind.Freestyle, lastMove: null, rejectedMoves: []);
-        Coord moveB = engineB.Search(cells, currentPlayer: 1, RuleKind.Freestyle, lastMove: null, rejectedMoves: []);
+        var request = new SearchRequest(cells, currentPlayer: 1, moveCount: 0, RuleKind.Freestyle, lastMove: null, rejectedMoves: []);
+        Coord moveA = engineA.Search(in request);
+        Coord moveB = engineB.Search(in request);
 
         Assert.Equal(moveA, moveB);
     }

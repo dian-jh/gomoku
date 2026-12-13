@@ -15,6 +15,8 @@ public sealed class EventSystem : IEventSystem
     private readonly Dictionary<(string Name, Type PayloadType), ImmutableArray<SubscriptionEntry<Delegate>>> _interceptableHooks = [];
     private ImmutableArray<SubscriptionEntry<Action<GameEvent>>> _streamListeners = [];
     private long _seq;
+    private int _notificationHookCount;
+    private int _interceptableHookCount;
 
     /// <summary>
     /// Initializes a new <see cref="EventSystem"/> with an optional error callback for isolated listener and hook exceptions.
@@ -31,6 +33,28 @@ public sealed class EventSystem : IEventSystem
     internal long CurrentSeq => Volatile.Read(ref _seq);
 
     internal long NextSeq() => Interlocked.Increment(ref _seq);
+
+    internal bool HasNotificationHandlers<TPayload>(NotificationHook<TPayload> hook)
+        where TPayload : notnull
+    {
+        if (Volatile.Read(ref _notificationHookCount) == 0)
+        {
+            return false;
+        }
+
+        return !GetHookSnapshot(_notificationHooks, (hook.Name, typeof(TPayload))).IsEmpty;
+    }
+
+    internal bool HasInterceptableHandlers<TPayload>(InterceptableHook<TPayload> hook)
+        where TPayload : notnull
+    {
+        if (Volatile.Read(ref _interceptableHookCount) == 0)
+        {
+            return false;
+        }
+
+        return !GetHookSnapshot(_interceptableHooks, (hook.Name, typeof(TPayload))).IsEmpty;
+    }
 
     /// <inheritdoc />
     public IDisposable Subscribe(Action<GameEvent> listener)
@@ -55,7 +79,7 @@ public sealed class EventSystem : IEventSystem
         ArgumentException.ThrowIfNullOrWhiteSpace(hook.Name);
         ArgumentNullException.ThrowIfNull(handler);
 
-        return AddHook(_notificationHooks, (hook.Name, typeof(TPayload)), handler);
+        return AddHook(_notificationHooks, ref _notificationHookCount, (hook.Name, typeof(TPayload)), handler);
     }
 
     /// <inheritdoc />
@@ -67,7 +91,7 @@ public sealed class EventSystem : IEventSystem
         ArgumentException.ThrowIfNullOrWhiteSpace(hook.Name);
         ArgumentNullException.ThrowIfNull(handler);
 
-        return AddHook(_interceptableHooks, (hook.Name, typeof(TPayload)), handler);
+        return AddHook(_interceptableHooks, ref _interceptableHookCount, (hook.Name, typeof(TPayload)), handler);
     }
 
     internal TEvent Publish<TEvent>(Func<long, long, TEvent> eventFactory)
@@ -187,6 +211,8 @@ public sealed class EventSystem : IEventSystem
             _streamListeners = [];
             _notificationHooks.Clear();
             _interceptableHooks.Clear();
+            Volatile.Write(ref _notificationHookCount, 0);
+            Volatile.Write(ref _interceptableHookCount, 0);
         }
 
         _customEventBus.Clear();
@@ -202,6 +228,7 @@ public sealed class EventSystem : IEventSystem
 
     private UnsubscribeHandle AddHook(
         Dictionary<(string Name, Type PayloadType), ImmutableArray<SubscriptionEntry<Delegate>>> table,
+        ref int counter,
         (string Name, Type PayloadType) key,
         Delegate handler)
     {
@@ -211,13 +238,16 @@ public sealed class EventSystem : IEventSystem
             table[key] = table.TryGetValue(key, out ImmutableArray<SubscriptionEntry<Delegate>> existing)
                 ? existing.Add(entry)
                 : [entry];
+            Interlocked.Increment(ref counter);
         }
 
-        return new UnsubscribeHandle(() => RemoveHook(table, key, entry));
+        bool isNotification = ReferenceEquals(table, _notificationHooks);
+        return new UnsubscribeHandle(() => RemoveHook(table, isNotification, key, entry));
     }
 
     private void RemoveHook(
         Dictionary<(string Name, Type PayloadType), ImmutableArray<SubscriptionEntry<Delegate>>> table,
+        bool isNotification,
         (string Name, Type PayloadType) key,
         SubscriptionEntry<Delegate> entry)
     {
@@ -229,6 +259,20 @@ public sealed class EventSystem : IEventSystem
             }
 
             ImmutableArray<SubscriptionEntry<Delegate>> updated = existing.Remove(entry);
+            if (updated.Length == existing.Length)
+            {
+                return;
+            }
+
+            if (isNotification)
+            {
+                Interlocked.Decrement(ref _notificationHookCount);
+            }
+            else
+            {
+                Interlocked.Decrement(ref _interceptableHookCount);
+            }
+
             if (updated.IsEmpty)
             {
                 table.Remove(key);

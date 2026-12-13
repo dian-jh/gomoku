@@ -256,7 +256,7 @@ public sealed class Board : IBoard
 
             int currentPlayer = (_moveCount & 1) == 0 ? Black : White;
             Coord? lastMove = _moveCount == 0 ? null : ToCoord(_history[_moveCount - 1]);
-            return new BoardSnapshot(cells, currentPlayer, _moveCount, lastMove, _rule);
+            return BoardSnapshot.CreateOwned(cells, currentPlayer, _moveCount, lastMove, _rule);
         }
     }
 

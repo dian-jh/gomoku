@@ -1,4 +1,5 @@
 using Gomoku.Ai.Managed;
+using Gomoku.Core.Application.Actors;
 using Gomoku.Core.Domain.Primitives;
 
 namespace Gomoku.Tests.Ai;
@@ -14,7 +15,8 @@ public sealed class RandomSearchEngineTests
         using var engine = new RandomSearchEngine();
         byte[] cells = new byte[CellCount];
 
-        Coord move = engine.Search(cells, currentPlayer: 1, RuleKind.Freestyle, lastMove: null, rejectedMoves: []);
+        var request = new SearchRequest(cells, currentPlayer: 1, moveCount: 0, RuleKind.Freestyle, lastMove: null, rejectedMoves: []);
+        Coord move = engine.Search(in request);
 
         Assert.True(move.IsInBounds(BoardSize));
         Assert.Equal(0, cells[(move.Row * BoardSize) + move.Col]);
@@ -30,7 +32,8 @@ public sealed class RandomSearchEngineTests
         cells[(expected.Row * BoardSize) + expected.Col] = 0;
         byte[] snapshotCopy = (byte[])cells.Clone();
 
-        Coord move = engine.Search(cells, currentPlayer: 2, RuleKind.Freestyle, lastMove: new Coord(0, 0), rejectedMoves: []);
+        var request = new SearchRequest(cells, currentPlayer: 2, moveCount: 224, RuleKind.Freestyle, lastMove: new Coord(0, 0), rejectedMoves: []);
+        Coord move = engine.Search(in request);
 
         Assert.Equal(expected, move);
         Assert.Equal(snapshotCopy, cells);
@@ -52,7 +55,8 @@ public sealed class RandomSearchEngineTests
 
         Coord[] rejectedMoves = [rejectedA, rejectedB, new Coord(-1, 0), new Coord(15, 15)];
 
-        Coord move = engine.Search(cells, currentPlayer: 1, RuleKind.Freestyle, lastMove: null, rejectedMoves);
+        var request = new SearchRequest(cells, currentPlayer: 1, moveCount: 222, RuleKind.Freestyle, lastMove: null, rejectedMoves);
+        Coord move = engine.Search(in request);
 
         Assert.Equal(onlyLegal, move);
     }
@@ -68,8 +72,10 @@ public sealed class RandomSearchEngineTests
         for (int turn = 0; turn < 20; turn++)
         {
             int player = (turn & 1) == 0 ? 1 : 2;
-            Coord moveA = engineA.Search(cellsA, player, RuleKind.Freestyle, lastMove: null, rejectedMoves: []);
-            Coord moveB = engineB.Search(cellsB, player, RuleKind.Freestyle, lastMove: null, rejectedMoves: []);
+            var requestA = new SearchRequest(cellsA, player, turn, RuleKind.Freestyle, lastMove: null, rejectedMoves: []);
+            var requestB = new SearchRequest(cellsB, player, turn, RuleKind.Freestyle, lastMove: null, rejectedMoves: []);
+            Coord moveA = engineA.Search(in requestA);
+            Coord moveB = engineB.Search(in requestB);
 
             Assert.Equal(moveA, moveB);
             cellsA[(moveA.Row * BoardSize) + moveA.Col] = (byte)player;
@@ -86,7 +92,10 @@ public sealed class RandomSearchEngineTests
         cts.Cancel();
 
         var ex = Assert.Throws<OperationCanceledException>(() =>
-            engine.Search(cells, currentPlayer: 1, RuleKind.Freestyle, lastMove: null, rejectedMoves: [], ct: cts.Token));
+        {
+            var request = new SearchRequest(cells, currentPlayer: 1, moveCount: 0, RuleKind.Freestyle, lastMove: null, rejectedMoves: [], cancellationToken: cts.Token);
+            engine.Search(in request);
+        });
 
         Assert.Equal(cts.Token, ex.CancellationToken);
     }
@@ -99,7 +108,10 @@ public sealed class RandomSearchEngineTests
         Array.Fill(cells, (byte)2);
 
         Assert.Throws<InvalidOperationException>(() =>
-            engine.Search(cells, currentPlayer: 1, RuleKind.Freestyle, lastMove: null, rejectedMoves: []));
+        {
+            var request = new SearchRequest(cells, currentPlayer: 1, moveCount: CellCount, RuleKind.Freestyle, lastMove: null, rejectedMoves: []);
+            engine.Search(in request);
+        });
     }
 
     [Fact]
@@ -114,7 +126,10 @@ public sealed class RandomSearchEngineTests
         cells[(emptyB.Row * BoardSize) + emptyB.Col] = 0;
 
         Assert.Throws<InvalidOperationException>(() =>
-            engine.Search(cells, currentPlayer: 2, RuleKind.Freestyle, lastMove: null, rejectedMoves: [emptyA, emptyB]));
+        {
+            var request = new SearchRequest(cells, currentPlayer: 2, moveCount: 223, RuleKind.Freestyle, lastMove: null, rejectedMoves: [emptyA, emptyB]);
+            engine.Search(in request);
+        });
     }
 
     [Fact]
@@ -124,7 +139,10 @@ public sealed class RandomSearchEngineTests
         byte[] invalidCells = new byte[CellCount - 1];
 
         Assert.Throws<ArgumentException>(() =>
-            engine.Search(invalidCells, currentPlayer: 1, RuleKind.Freestyle, lastMove: null, rejectedMoves: []));
+        {
+            var request = new SearchRequest(invalidCells, currentPlayer: 1, moveCount: 0, RuleKind.Freestyle, lastMove: null, rejectedMoves: []);
+            engine.Search(in request);
+        });
     }
 
     [Fact]
@@ -134,7 +152,10 @@ public sealed class RandomSearchEngineTests
         byte[] cells = new byte[CellCount];
 
         Assert.Throws<ArgumentNullException>(() =>
-            engine.Search(cells, currentPlayer: 1, RuleKind.Freestyle, lastMove: null, rejectedMoves: null!));
+        {
+            var request = new SearchRequest(cells, currentPlayer: 1, moveCount: 0, RuleKind.Freestyle, lastMove: null, rejectedMoves: null!);
+            engine.Search(in request);
+        });
     }
 
     [Fact]
@@ -146,7 +167,8 @@ public sealed class RandomSearchEngineTests
         engine.Dispose();
 
         byte[] cells = new byte[CellCount];
-        Coord move = engine.Search(cells, currentPlayer: 1, RuleKind.Freestyle, lastMove: null, rejectedMoves: []);
+        var request = new SearchRequest(cells, currentPlayer: 1, moveCount: 0, RuleKind.Freestyle, lastMove: null, rejectedMoves: []);
+        Coord move = engine.Search(in request);
         Assert.True(move.IsInBounds(BoardSize));
     }
 }
