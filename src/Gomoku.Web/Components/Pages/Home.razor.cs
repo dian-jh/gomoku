@@ -36,6 +36,7 @@ public sealed partial class Home : ComponentBase, IAsyncDisposable
     private GameMode _selectedMode = GameMode.HumanVsAi;
     private GameMode _activeMode = GameMode.HumanVsAi;
     private bool _snapshotInitialized;
+    private bool _dispatchScheduled;
     private bool _isBusy;
     private int _disposed;
 
@@ -104,6 +105,9 @@ public sealed partial class Home : ComponentBase, IAsyncDisposable
 
         _isBusy = true;
         List<IAsyncDisposable> previousActors = [.. _ownedActors];
+        IHumanActor? previousBlackHuman = _blackHuman;
+        IHumanActor? previousWhiteHuman = _whiteHuman;
+        GameMode previousActiveMode = _activeMode;
         _ownedActors.Clear();
 
         List<IAsyncDisposable> newOwnedActors = [];
@@ -128,6 +132,9 @@ public sealed partial class Home : ComponentBase, IAsyncDisposable
 
             _ownedActors.Clear();
             _ownedActors.AddRange(previousActors);
+            _blackHuman = previousBlackHuman;
+            _whiteHuman = previousWhiteHuman;
+            _activeMode = previousActiveMode;
             previousActors.Clear();
             throw;
         }
@@ -259,51 +266,60 @@ public sealed partial class Home : ComponentBase, IAsyncDisposable
             return;
         }
 
-        bool shouldDispatch;
+        bool shouldDispatch = false;
         lock (_eventLock)
         {
             _pendingEvents.Enqueue(gameEvent);
-            shouldDispatch = _snapshotInitialized;
+            if (_snapshotInitialized && !_dispatchScheduled)
+            {
+                _dispatchScheduled = true;
+                shouldDispatch = true;
+            }
         }
 
-        if (!shouldDispatch)
+        if (shouldDispatch)
         {
-            return;
+            _ = DispatchEventsAsync();
         }
-
-        _ = DispatchEventsAsync();
     }
 
     private async Task DispatchEventsAsync()
     {
-        if (IsDisposed)
-        {
-            return;
-        }
-
         try
         {
-            await InvokeAsync(() =>
+            while (!IsDisposed)
             {
-                if (IsDisposed)
+                await InvokeAsync(() =>
                 {
-                    return;
-                }
+                    if (IsDisposed)
+                    {
+                        return;
+                    }
 
-                bool changed = false;
+                    bool changed = false;
+                    lock (_eventLock)
+                    {
+                        while (_pendingEvents.TryDequeue(out GameEvent? gameEvent))
+                        {
+                            changed |= _viewState.ApplyEvent(gameEvent);
+                        }
+                    }
+
+                    if (changed && !IsDisposed)
+                    {
+                        StateHasChanged();
+                    }
+                });
+
                 lock (_eventLock)
                 {
-                    while (_pendingEvents.TryDequeue(out GameEvent? gameEvent))
+                    if (_pendingEvents.Count == 0 || IsDisposed)
                     {
-                        changed |= _viewState.ApplyEvent(gameEvent);
+                        _dispatchScheduled = false;
+                        return;
                     }
                 }
-
-                if (changed && !IsDisposed)
-                {
-                    StateHasChanged();
-                }
-            });
+            }
         }
         catch (ObjectDisposedException)
         {
@@ -312,6 +328,13 @@ public sealed partial class Home : ComponentBase, IAsyncDisposable
         catch (TaskCanceledException)
         {
             // Circuit disconnected during render dispatch.
+        }
+        finally
+        {
+            lock (_eventLock)
+            {
+                _dispatchScheduled = false;
+            }
         }
     }
 

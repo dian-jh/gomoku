@@ -66,16 +66,20 @@ public sealed class GameViewState
             return false;
         }
 
-        int undoable = MoveCount - OpeningMoveCount;
-        return mode switch
+        (ActorType blackType, ActorType whiteType) = (BlackType, WhiteType) switch
         {
-            GameMode.HumanVsHuman => undoable >= 1,
-            GameMode.HumanVsAi or GameMode.AiVsHuman => CurrentActorType == ActorType.Ai
-                ? undoable >= 1
-                : undoable >= 2,
-            GameMode.AiVsAi => false,
-            _ => false,
+            ({ } b, { } w) => (b, w),
+            _ => mode switch
+            {
+                GameMode.HumanVsHuman => (ActorType.Human, ActorType.Human),
+                GameMode.HumanVsAi => (ActorType.Human, ActorType.Ai),
+                GameMode.AiVsHuman => (ActorType.Ai, ActorType.Human),
+                GameMode.AiVsAi => (ActorType.Ai, ActorType.Ai),
+                _ => (ActorType.Ai, ActorType.Ai),
+            },
         };
+
+        return UndoPolicy.CanUndo(blackType, whiteType, MoveCount, OpeningMoveCount, CurrentPlayer);
     }
 
     public bool CanResign(GameMode mode) =>
