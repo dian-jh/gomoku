@@ -5,6 +5,7 @@
 #include "gomoku_engine.h"
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 /* Default parameters when caller passes <= 0 / < 0 in gomoku_engine_config_t. */
