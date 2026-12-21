@@ -257,10 +257,10 @@ static void benchmark_minimax_baseline(void) {
         double elapsed_ms = now_ms() - t0;
 
         ASSERT_EQ_INT(GOMOKU_OK, rc);
-        double nps = (elapsed_ms > 0.001) ? ((double)res.nodes_visited / (elapsed_ms / 1000.0))
-                                          : 0.0;
-        printf("  %-36s | move=(%2" PRId32 ",%2" PRId32 ") | score=%7" PRId32
-               " | nodes=%9" PRIu64 " | time=%8.2f ms | NPS=%.0f\n",
+        double nps =
+            (elapsed_ms > 0.001) ? ((double)res.nodes_visited / (elapsed_ms / 1000.0)) : 0.0;
+        printf("  %-36s | move=(%2" PRId32 ",%2" PRId32 ") | score=%7" PRId32 " | nodes=%9" PRIu64
+               " | time=%8.2f ms | NPS=%.0f\n",
                cases[i].label, res.best_row, res.best_col, res.score, res.nodes_visited, elapsed_ms,
                nps);
 

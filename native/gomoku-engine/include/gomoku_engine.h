@@ -27,10 +27,7 @@ extern "C" {
 #define GOMOKU_CELL_WHITE 2
 
 /* Supported search strategy identifiers (fixed-width int32_t for ABI stability). */
-enum gomoku_strategy_kind {
-    GOMOKU_STRATEGY_RANDOM = 0,
-    GOMOKU_STRATEGY_MINIMAX = 1
-};
+enum gomoku_strategy_kind { GOMOKU_STRATEGY_RANDOM = 0, GOMOKU_STRATEGY_MINIMAX = 1 };
 
 /* Rule variants matching C# RuleKind enum values. */
 enum gomoku_rule_kind {
