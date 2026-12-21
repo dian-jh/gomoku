@@ -85,25 +85,28 @@ public sealed class GameController : IGameController
     /// <inheritdoc />
     public ControllerStateSnapshot GetStateSnapshot()
     {
-        // Seq MUST be sampled first so all state changes for events with seq <= Seq are visible.
-        long seq = _eventSystem.CurrentSeq;
-        long sessionId = Interlocked.Read(ref _sessionId);
-        ControllerState state = State;
-        MatchConfig config = Volatile.Read(ref _config);
-        ActorDescriptor? blackInfo = Volatile.Read(ref _blackInfo);
-        ActorDescriptor? whiteInfo = Volatile.Read(ref _whiteInfo);
-        GameEndInfo? end = Volatile.Read(ref _lastEnd);
-        BoardSnapshot board = _board.CreateSnapshot();
+        lock (_genLock)
+        {
+            // Seq MUST be sampled first so all state changes for events with seq <= Seq are visible.
+            long seq = _eventSystem.CurrentSeq;
+            long sessionId = Interlocked.Read(ref _sessionId);
+            ControllerState state = State;
+            MatchConfig config = Volatile.Read(ref _config);
+            ActorDescriptor? blackInfo = Volatile.Read(ref _blackInfo);
+            ActorDescriptor? whiteInfo = Volatile.Read(ref _whiteInfo);
+            GameEndInfo? end = Volatile.Read(ref _lastEnd);
+            BoardSnapshot board = _board.CreateSnapshot();
 
-        return new ControllerStateSnapshot(
-            seq,
-            sessionId,
-            state,
-            config,
-            blackInfo,
-            whiteInfo,
-            board,
-            end);
+            return new ControllerStateSnapshot(
+                seq,
+                sessionId,
+                state,
+                config,
+                blackInfo,
+                whiteInfo,
+                board,
+                end);
+        }
     }
 
     /// <inheritdoc />
@@ -131,7 +134,7 @@ public sealed class GameController : IGameController
         ArgumentNullException.ThrowIfNull(white);
 
         MatchConfig effectiveConfig = config ?? new MatchConfig();
-        ValidateMatchConfig(effectiveConfig);
+        MatchConfigValidator.Validate(effectiveConfig, _validationBoardFactory);
         ThrowIfDisposed();
 
         await _opLock.WaitAsync().ConfigureAwait(false);
@@ -192,7 +195,7 @@ public sealed class GameController : IGameController
                 return false;
             }
 
-            int estimatedSteps = CalculateUndoSteps(
+            int estimatedSteps = UndoPolicy.CalculateUndoSteps(
                 actors.Black.Type,
                 actors.White.Type,
                 preMoveCount,
@@ -204,16 +207,19 @@ public sealed class GameController : IGameController
             }
 
             long sessionId = Interlocked.Read(ref _sessionId);
-            var payload = new BeforeUndoPayload(estimatedSteps, prePlayer, preMoveCount);
-            HookContext ctx = CreateHookContext(sessionId, preState, preMoveCount, prePlayer, CancellationToken.None);
-            HookResult hookResult = await InvokeInterceptableHookAsync(
-                GameHooks.BeforeUndo,
-                payload,
-                ctx,
-                _config.HookErrorPolicy).ConfigureAwait(false);
-            if (hookResult.IsBlocked)
+            if (_eventSystem.HasInterceptableHandlers(GameHooks.BeforeUndo))
             {
-                return false;
+                var payload = new BeforeUndoPayload(estimatedSteps, prePlayer, preMoveCount);
+                HookContext ctx = CreateHookContext(sessionId, preState, preMoveCount, prePlayer, CancellationToken.None);
+                HookResult hookResult = await InvokeInterceptableHookAsync(
+                    GameHooks.BeforeUndo,
+                    payload,
+                    ctx,
+                    _config.HookErrorPolicy).ConfigureAwait(false);
+                if (hookResult.IsBlocked)
+                {
+                    return false;
+                }
             }
 
             // Phase 2: stop the active turn loop and re-check state/steps.
@@ -223,7 +229,7 @@ public sealed class GameController : IGameController
                 return false;
             }
 
-            int finalSteps = CalculateUndoSteps(
+            int finalSteps = UndoPolicy.CalculateUndoSteps(
                 actors.Black.Type,
                 actors.White.Type,
                 _board.MoveCount,
@@ -296,7 +302,7 @@ public sealed class GameController : IGameController
     }
 
     /// <inheritdoc />
-    public async Task<MatchSummary> RunMatchToCompletionAsync(
+    public Task<MatchSummary> RunMatchToCompletionAsync(
         IActor black,
         IActor white,
         MatchConfig? config = null,
@@ -307,141 +313,61 @@ public sealed class GameController : IGameController
         ArgumentNullException.ThrowIfNull(white);
 
         MatchConfig effectiveConfig = config ?? new MatchConfig();
-        ValidateMatchConfig(effectiveConfig);
+        MatchConfigValidator.Validate(effectiveConfig, _validationBoardFactory);
         ThrowIfDisposed();
         ct.ThrowIfCancellationRequested();
 
-        var tcs = new TaskCompletionSource<MatchSummary>(TaskCreationOptions.RunContinuationsAsynchronously);
-        double blackTotalMs = 0;
-        double blackMaxMs = 0;
-        int blackMoves = 0;
-        double whiteTotalMs = 0;
-        double whiteMaxMs = 0;
-        int whiteMoves = 0;
-        MatchSummary? pendingSummary = null;
-
-        IDisposable? streamSub = null;
-        IDisposable? shutdownSub = null;
-        long mySessionId;
-
-        try
-        {
-            await _opLock.WaitAsync(ct).ConfigureAwait(false);
-            try
+        return MatchRunner.RunToCompletionAsync(
+            this,
+            _board.GetMoveHistory,
+            async (onBeforeLoopStart, token) =>
             {
-                ThrowIfDisposed();
-                mySessionId = await StartNewGameCoreAsync(
-                    black,
-                    white,
-                    effectiveConfig,
-                    isReset: false,
-                    onBeforeLoopStart: sid =>
-                    {
-                        streamSub = Subscribe(ev =>
-                        {
-                            if (ev.SessionId != sid)
-                            {
-                                return;
-                            }
-
-                            if (ev is MoveAppliedEvent moveApplied)
-                            {
-                                if (moveApplied.Player == 1)
-                                {
-                                    blackMoves++;
-                                    blackTotalMs += moveApplied.ElapsedMs;
-                                    if (moveApplied.ElapsedMs > blackMaxMs)
-                                    {
-                                        blackMaxMs = moveApplied.ElapsedMs;
-                                    }
-                                }
-                                else
-                                {
-                                    whiteMoves++;
-                                    whiteTotalMs += moveApplied.ElapsedMs;
-                                    if (moveApplied.ElapsedMs > whiteMaxMs)
-                                    {
-                                        whiteMaxMs = moveApplied.ElapsedMs;
-                                    }
-                                }
-                            }
-                            else if (ev is GameEndedEvent gameEnded)
-                            {
-                                pendingSummary = new MatchSummary(
-                                    gameEnded.Winner,
-                                    gameEnded.Reason,
-                                    gameEnded.Detail,
-                                    gameEnded.TotalMoves,
-                                    _board.GetMoveHistory(),
-                                    blackMoves > 0 ? blackTotalMs / blackMoves : 0,
-                                    blackMaxMs,
-                                    whiteMoves > 0 ? whiteTotalMs / whiteMoves : 0,
-                                    whiteMaxMs);
-                            }
-                        });
-
-                        shutdownSub = RegisterHook(GameHooks.GameShutdown, (payload, _) =>
-                        {
-                            if (payload.SessionId == sid)
-                            {
-                                if (payload.ShutdownReason == ShutdownReason.Finished && pendingSummary is not null)
-                                {
-                                    tcs.TrySetResult(pendingSummary);
-                                }
-                                else
-                                {
-                                    tcs.TrySetCanceled();
-                                }
-                            }
-
-                            return ValueTask.CompletedTask;
-                        });
-                    }).ConfigureAwait(false);
-            }
-            finally
-            {
-                _opLock.Release();
-            }
-
-            try
-            {
-                return await tcs.Task.WaitAsync(ct).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                await _opLock.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+                await _opLock.WaitAsync(token).ConfigureAwait(false);
                 try
                 {
-                    if (Volatile.Read(ref _disposed) == 0
-                        && Interlocked.Read(ref _sessionId) == mySessionId
-                        && State == ControllerState.Playing)
-                    {
-                        await CancelCurrentLoopAsync().ConfigureAwait(false);
-                        if (State == ControllerState.Playing)
-                        {
-                            PublishEvent((seq, ts) => new GameAbortedEvent(
-                                seq,
-                                mySessionId,
-                                ts,
-                                AbortReason.Cancelled,
-                                _board.MoveCount));
-                            await EnsureSessionShutdownAsync(mySessionId, ShutdownReason.Aborted).ConfigureAwait(false);
-                            Volatile.Write(ref _state, (int)ControllerState.Idle);
-                        }
-                    }
+                    ThrowIfDisposed();
+                    return await StartNewGameCoreAsync(
+                        black,
+                        white,
+                        effectiveConfig,
+                        isReset: false,
+                        onBeforeLoopStart: onBeforeLoopStart).ConfigureAwait(false);
                 }
                 finally
                 {
                     _opLock.Release();
                 }
+            },
+            AbortSessionIfPlayingAsync,
+            ct);
+    }
 
-                throw;
+    private async Task AbortSessionIfPlayingAsync(long sessionId)
+    {
+        await _opLock.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+        try
+        {
+            if (Volatile.Read(ref _disposed) == 0
+                && Interlocked.Read(ref _sessionId) == sessionId
+                && State == ControllerState.Playing)
+            {
+                await CancelCurrentLoopAsync().ConfigureAwait(false);
+                if (State == ControllerState.Playing)
+                {
+                    PublishEvent((seq, ts) => new GameAbortedEvent(
+                        seq,
+                        sessionId,
+                        ts,
+                        AbortReason.Cancelled,
+                        _board.MoveCount));
+                    await EnsureSessionShutdownAsync(sessionId, ShutdownReason.Aborted).ConfigureAwait(false);
+                    Volatile.Write(ref _state, (int)ControllerState.Idle);
+                }
             }
         }
         finally
         {
-            streamSub?.Dispose();
-            shutdownSub?.Dispose();
+            _opLock.Release();
         }
     }
 
@@ -503,34 +429,52 @@ public sealed class GameController : IGameController
             await EnsureSessionShutdownAsync(activeId, ShutdownReason.Aborted).ConfigureAwait(false);
         }
 
-        Volatile.Write(ref _state, (int)ControllerState.Idle);
-
-        long previousSessionId = Interlocked.Read(ref _sessionId);
-        _board.Reset(effectiveConfig.Rule);
-        foreach (Coord openingMove in effectiveConfig.OpeningMoves)
-        {
-            _board.PlaceMove(openingMove);
-        }
-
         var blackInfo = new ActorDescriptor(black.Name, black.Type);
         var whiteInfo = new ActorDescriptor(white.Name, white.Type);
 
-        _actors = new ActiveActors(black, white);
-        Volatile.Write(ref _blackInfo, blackInfo);
-        Volatile.Write(ref _whiteInfo, whiteInfo);
-        Volatile.Write(ref _config, effectiveConfig);
-        Volatile.Write(ref _lastEnd, null);
+        long previousSessionId;
+        long newSessionId;
+        lock (_genLock)
+        {
+            Volatile.Write(ref _state, (int)ControllerState.Idle);
 
-        long newSessionId = Interlocked.Increment(ref _sessionId);
+            previousSessionId = Interlocked.Read(ref _sessionId);
+            _board.Reset(effectiveConfig.Rule);
+            foreach (Coord openingMove in effectiveConfig.OpeningMoves)
+            {
+                _board.PlaceMove(openingMove);
+            }
 
-        var startPayload = new BeforeGameStartPayload(blackInfo, whiteInfo, effectiveConfig, isReset);
-        HookContext startCtx = CreateHookContext(
-            newSessionId,
-            ControllerState.Idle,
-            _board.MoveCount,
-            _board.CurrentPlayer,
-            CancellationToken.None);
-        await InvokeNotificationHookAsync(GameHooks.BeforeGameStart, startPayload, startCtx).ConfigureAwait(false);
+            _actors = new ActiveActors(black, white);
+            Volatile.Write(ref _blackInfo, blackInfo);
+            Volatile.Write(ref _whiteInfo, whiteInfo);
+            Volatile.Write(ref _config, effectiveConfig);
+            Volatile.Write(ref _lastEnd, null);
+
+            newSessionId = Interlocked.Increment(ref _sessionId);
+        }
+
+        if (black is ISearchEngineLifecycle blackLifecycle)
+        {
+            blackLifecycle.OnNewGame(effectiveConfig.Rule);
+        }
+
+        if (!ReferenceEquals(white, black) && white is ISearchEngineLifecycle whiteLifecycle)
+        {
+            whiteLifecycle.OnNewGame(effectiveConfig.Rule);
+        }
+
+        if (_eventSystem.HasNotificationHandlers(GameHooks.BeforeGameStart))
+        {
+            var startPayload = new BeforeGameStartPayload(blackInfo, whiteInfo, effectiveConfig, isReset);
+            HookContext startCtx = CreateHookContext(
+                newSessionId,
+                ControllerState.Idle,
+                _board.MoveCount,
+                _board.CurrentPlayer,
+                CancellationToken.None);
+            await InvokeNotificationHookAsync(GameHooks.BeforeGameStart, startPayload, startCtx).ConfigureAwait(false);
+        }
 
         Volatile.Write(ref _state, (int)ControllerState.Playing);
         Interlocked.Exchange(ref _activeSessionId, newSessionId);
@@ -708,7 +652,7 @@ public sealed class GameController : IGameController
                             ? null
                             : InvalidOccupiedOrOutOfBoundsReason;
 
-                        if (invalidReason is null)
+                        if (invalidReason is null && _eventSystem.HasInterceptableHandlers(GameHooks.BeforeMove))
                         {
                             int currentMoveCount = _board.MoveCount;
                             var payload = new BeforeMovePayload(player, move, currentMoveCount);
@@ -974,46 +918,6 @@ public sealed class GameController : IGameController
         CancellationToken ct) =>
         new(sessionId, state, moveCount, currentPlayer, _board.CreateSnapshot, _customEventBus, ct);
 
-    private void ValidateMatchConfig(MatchConfig config)
-    {
-        if (config.MoveTimeoutMs is <= 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(config), "MoveTimeoutMs must be greater than zero when specified.");
-        }
-
-        if (config.MaxAiInvalidRetries < 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(config), "MaxAiInvalidRetries cannot be negative.");
-        }
-
-        if (config.LoopExitGraceMs <= 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(config), "LoopExitGraceMs must be greater than zero.");
-        }
-
-        if (config.OpeningMoves.Length >= BoardSnapshot.CellCount)
-        {
-            throw new ArgumentException("OpeningMoves must contain fewer than 225 moves.", nameof(config));
-        }
-
-        IBoard validationBoard = _validationBoardFactory(config.Rule);
-        foreach (Coord coord in config.OpeningMoves)
-        {
-            if (!coord.IsInBounds())
-            {
-                throw new ArgumentException($"Opening move ({coord.Row}, {coord.Col}) is out of bounds.", nameof(config));
-            }
-
-            MoveResult result = validationBoard.PlaceMove(coord);
-            if (result != MoveResult.Continue)
-            {
-                throw new ArgumentException(
-                    $"Opening move ({coord.Row}, {coord.Col}) is invalid or terminates the match ({result}).",
-                    nameof(config));
-            }
-        }
-    }
-
     private void ReportError(string source, Exception ex) => _onError?.Invoke(source, ex);
 
     private bool IsLive(long loopGen, CancellationToken loopToken) =>
@@ -1030,38 +934,6 @@ public sealed class GameController : IGameController
                 "Controller write operations cannot be invoked synchronously from event callbacks or lifecycle hooks. " +
                 "Dispatch the command asynchronously instead.");
         }
-    }
-
-    private static int CalculateUndoSteps(
-        ActorType blackType,
-        ActorType whiteType,
-        int moveCount,
-        int openingLength,
-        int currentPlayer)
-    {
-        if (blackType == ActorType.Remote || whiteType == ActorType.Remote)
-        {
-            return 0;
-        }
-
-        if (blackType == ActorType.Ai && whiteType == ActorType.Ai)
-        {
-            return 0;
-        }
-
-        int undoable = moveCount - openingLength;
-        if (blackType == ActorType.Human && whiteType == ActorType.Human)
-        {
-            return undoable >= 1 ? 1 : 0;
-        }
-
-        ActorType currentType = currentPlayer == 1 ? blackType : whiteType;
-        if (currentType == ActorType.Human)
-        {
-            return undoable >= 2 ? 2 : 0;
-        }
-
-        return undoable >= 1 ? 1 : 0;
     }
 
     private static int GetOpponent(int player) => player == 1 ? 2 : 1;

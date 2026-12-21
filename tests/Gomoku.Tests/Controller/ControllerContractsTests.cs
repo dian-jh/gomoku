@@ -95,6 +95,21 @@ public sealed class ControllerContractsTests
     }
 
     [Fact]
+    public void MatchConfig_Validate_ChecksNumericInvariants()
+    {
+        new MatchConfig { MoveTimeoutMs = 1000, MaxAiInvalidRetries = 0, LoopExitGraceMs = 500 }.Validate();
+
+        var timeoutEx = Assert.Throws<ArgumentOutOfRangeException>(() => new MatchConfig { MoveTimeoutMs = 0 }.Validate());
+        Assert.Equal(nameof(MatchConfig.MoveTimeoutMs), timeoutEx.ParamName);
+
+        var retryEx = Assert.Throws<ArgumentOutOfRangeException>(() => new MatchConfig { MaxAiInvalidRetries = -1 }.Validate());
+        Assert.Equal(nameof(MatchConfig.MaxAiInvalidRetries), retryEx.ParamName);
+
+        var graceEx = Assert.Throws<ArgumentOutOfRangeException>(() => new MatchConfig { LoopExitGraceMs = 0 }.Validate());
+        Assert.Equal(nameof(MatchConfig.LoopExitGraceMs), graceEx.ParamName);
+    }
+
+    [Fact]
     public void GameEndInfo_ConstructionNormalizationAndEquality_WorkAsExpected()
     {
         ImmutableArray<Coord> lineA = ImmutableArray.Create(

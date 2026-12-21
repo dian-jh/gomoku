@@ -23,7 +23,7 @@ Operational rules, architectural boundaries, runtime invariants, and mechanical 
 ### 1.3 Zero AI Slop
 
 - **No speculative abstractions**: Do not add unused interfaces, empty `IRepository` layers, EF Core/database scaffolding, or "future-proofing" indirection that has no current caller.
-- **No coverage-padding tests**: Every test must assert meaningful behavior, invariants, or edge cases. Never write tests that merely execute lines without verifying outcomes.
+- **No coverage-padding tests**: Assert meaningful behavior, invariants, or edge cases; never add test-only `internal` hooks to production classes just to chase coverage.
 - **No warning suppression or unsafe shortcuts**: Keep `<Nullable>enable</Nullable>` and `<TreatWarningsAsErrors>true</TreatWarningsAsErrors>` clean without `!` null-forgiving abuse or suppressed compiler warnings.
 - **Direct, factual prose**: Keep docs, comments, and commit messages concise and technical. Avoid filler, marketing language, or decorative emojis.
 
@@ -40,9 +40,10 @@ This repository uses a lightweight DDD layout inside a minimal set of physical p
 | :--- | :--- | :--- | :--- |
 | `Gomoku.Core` | `net10.0` | **None** (zero project refs, zero external business NuGet packages) | Any UI, AI, DB, or platform package |
 | `Gomoku.Ai` | `net10.0` | `Gomoku.Core` | `Gomoku.Maui`, `Gomoku.Benchmark` |
-| `Gomoku.Benchmark` | `net10.0` | `Gomoku.Core`, `Gomoku.Ai` | `Gomoku.Maui` |
-| `Gomoku.Maui` | `net10.0-android`; `net10.0-windows10.0.19041.0` | `Gomoku.Core`, `Gomoku.Ai` | `Gomoku.Benchmark` |
-| `Gomoku.Tests` | `net10.0` | `Gomoku.Core`, `Gomoku.Ai`, `Gomoku.Benchmark` | `Gomoku.Maui` |
+| `Gomoku.Benchmark` | `net10.0` | `Gomoku.Core`, `Gomoku.Ai` | `Gomoku.Maui`, `Gomoku.Web` |
+| `Gomoku.Web` | `net10.0` | `Gomoku.Core`, `Gomoku.Ai` | `Gomoku.Maui`, `Gomoku.Benchmark` |
+| `Gomoku.Maui` | `net10.0-android`; `net10.0-windows10.0.19041.0` | `Gomoku.Core`, `Gomoku.Ai` | `Gomoku.Benchmark`, `Gomoku.Web` |
+| `Gomoku.Tests` | `net10.0` | `Gomoku.Core`, `Gomoku.Ai`, `Gomoku.Benchmark`, `Gomoku.Web` | `Gomoku.Maui` |
 | `native/gomoku-engine` | `C11` (`CMake`) | Standard C11 library only | Managed/.NET runtime or global mutable state |
 
 Inside `Gomoku.Core`:
@@ -107,7 +108,7 @@ Quality gates are tailored to each layer's nature so they catch real defects wit
 
 ### 4.1 Compilation, Formatting & Static Analysis
 - **C# / .NET (`net10.0` LTS)**:
-  - `Nullable=enable`, `TreatWarningsAsErrors=true`, `AnalysisLevel=latest`, `Deterministic=true` in root `Directory.Build.props`.
+  - `Nullable=enable`, `TreatWarningsAsErrors=true`, `AnalysisLevel=latest-recommended`, `Deterministic=true` in root `Directory.Build.props`.
   - Formatting enforced via `.editorconfig` and `dotnet format --verify-no-changes`.
 - **C11 (`native/gomoku-engine`)**:
   - GCC/Clang: `-Wall -Wextra -Werror`; MSVC: `/W4 /WX`.
@@ -119,9 +120,9 @@ Quality gates are tailored to each layer's nature so they catch real defects wit
 
 | Scope | Mandatory Gate | Rationale |
 | :--- | :--- | :--- |
-| `Gomoku.Core`<br>`Gomoku.Ai/Managed` | **100% per-file coverage (line + branch)** | Pure deterministic in-memory logic (board, rules, state machine, event bus, baseline search). 100% coverage locks down boundary, rollback, and hook short-circuit bugs. |
-| `Gomoku.Ai/Native` | **Integration smoke tests (no coverage gate)** | `EngineSafeHandle` and P/Invoke bindings depend on native library loading; forcing unit coverage produces meaningless mocks. |
-| `Gomoku.Benchmark`<br>`Gomoku.Maui` | **No coverage gate (0% mandatory)** | Console formatting, `GraphicsView` rendering, and platform lifecycle are glue/presentation. Write targeted tests only for pure ViewModel state transitions and coordinate math. |
+| `Gomoku.Core`<br>`Gomoku.Ai/Managed` | **>= 98% line, >= 95% branch aggregate** (per-file >= 95% / >= 90%; pure DTOs exempt from branch floor) | Pure deterministic logic. High thresholds lock down invariants without inducing coverage-padding tests or test-only hooks. |
+| `Gomoku.Ai/Native` | **Integration smoke tests (no coverage gate)** | P/Invoke and `SafeHandle` depend on native loading; forcing unit coverage creates meaningless mocks. |
+| `Gomoku.Benchmark`<br>`Gomoku.Web`<br>`Gomoku.Maui` | **No coverage gate (0% mandatory)** | Glue/presentation layer. Write targeted tests for pure ViewState/ViewModel transitions and coordinate math. |
 | `native/gomoku-engine` | **CTest + ASan / UBSan** (`-fsanitize=address,undefined`) | In C11 bitboard/search code, out-of-bounds access and undefined behavior are the critical failure modes; sanitizers catch them directly. |
 
 ### 4.3 Local & CI Enforcement

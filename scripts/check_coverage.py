@@ -1,13 +1,19 @@
 #!/usr/bin/env python3
-"""Tiered per-file 100% (line + branch) coverage gate for Coverlet Cobertura XML.
+"""Tiered coverage gate for Coverlet Cobertura XML.
 
-Mandatory 100% per-file scopes (per AGENTS.md):
+Mandatory coverage scopes (per AGENTS.md):
   - src/Gomoku.Core/**/*.cs
   - src/Gomoku.Ai/Managed/**/*.cs
 
+Thresholds:
+  - Aggregate across mandatory scope: >= 98.0% line, >= 95.0% branch.
+  - Per-file floor for behavioral files: >= 95.0% line, >= 90.0% branch.
+  - Pure data/contract DTO files: >= 90.0% line (no mandatory branch floor to avoid
+    coverage-padding tests for boilerplate record equality/getters).
+
 Excluded from coverage gates by design:
   - src/Gomoku.Ai/Native/** (integration smoke tests only)
-  - src/Gomoku.Benchmark/**, src/Gomoku.Maui/** (0% mandatory gate)
+  - src/Gomoku.Benchmark/**, src/Gomoku.Web/**, src/Gomoku.Maui/** (0% mandatory gate)
 """
 
 from __future__ import annotations
@@ -22,6 +28,29 @@ MANDATORY_PREFIXES = (
     "src/Gomoku.Core/",
     "src/Gomoku.Ai/Managed/",
 )
+
+# Pure immutable data/event/contract DTO files exempt from per-file branch floor.
+DTO_CONTRACT_FILES = {
+    "src/Gomoku.Core/Application/Actors/ActorDescriptor.cs",
+    "src/Gomoku.Core/Application/Actors/SearchProgress.cs",
+    "src/Gomoku.Core/Application/Actors/SearchRequest.cs",
+    "src/Gomoku.Core/Application/Controller/ControllerStateSnapshot.cs",
+    "src/Gomoku.Core/Application/Controller/GameEndInfo.cs",
+    "src/Gomoku.Core/Application/Controller/MatchSummary.cs",
+    "src/Gomoku.Core/Application/Events/EventSubscription.cs",
+    "src/Gomoku.Core/Application/Events/GameEvent.cs",
+    "src/Gomoku.Core/Application/Events/HookContext.cs",
+    "src/Gomoku.Core/Application/Events/HookDescriptors.cs",
+    "src/Gomoku.Core/Application/Events/HookPayloads.cs",
+    "src/Gomoku.Core/Application/Events/HookResult.cs",
+    "src/Gomoku.Core/Domain/Rules/RuleEvalResult.cs",
+}
+
+AGGREGATE_LINE_MIN = 98.0
+AGGREGATE_BRANCH_MIN = 95.0
+PER_FILE_LINE_MIN = 95.0
+PER_FILE_BRANCH_MIN = 90.0
+DTO_LINE_MIN = 90.0
 
 BRANCH_COND_RE = re.compile(r"\((\d+)/(\d+)\)")
 
@@ -177,7 +206,9 @@ def main() -> int:
 
     checked_files = 0
     total_lines_checked = 0
+    total_lines_covered = 0
     total_branches_checked = 0
+    total_branches_covered = 0
 
     for rel_path in sorted(file_lines):
         lines_map = file_lines[rel_path]
@@ -186,41 +217,76 @@ def main() -> int:
             continue
 
         checked_files += 1
-        total_lines_checked += len(lines_map)
+        file_line_total = len(lines_map)
         uncovered_lines = sorted(ln for ln, hits in lines_map.items() if hits <= 0)
+        file_line_covered = file_line_total - len(uncovered_lines)
+        file_line_pct = (file_line_covered / file_line_total) * 100.0
 
+        total_lines_checked += file_line_total
+        total_lines_covered += file_line_covered
+
+        file_branch_total = 0
+        file_branch_covered = 0
         partial_branches: list[str] = []
         for ln in sorted(branches_map):
             cov, tot = branches_map[ln]
-            total_branches_checked += tot
+            file_branch_total += tot
+            file_branch_covered += cov
             if cov < tot:
                 partial_branches.append(f"L{ln}({cov}/{tot})")
 
-        if uncovered_lines or partial_branches:
-            parts: list[str] = []
-            if uncovered_lines:
-                line_pct = (len(lines_map) - len(uncovered_lines)) / len(lines_map) * 100.0
-                parts.append(
-                    f"line={line_pct:.1f}% uncovered=[{', '.join(f'L{n}' for n in uncovered_lines)}]"
-                )
-            if partial_branches:
-                parts.append(f"partial_branches=[{', '.join(partial_branches)}]")
+        total_branches_checked += file_branch_total
+        total_branches_covered += file_branch_covered
+        file_branch_pct = (
+            (file_branch_covered / file_branch_total) * 100.0 if file_branch_total > 0 else 100.0
+        )
+
+        is_dto = rel_path in DTO_CONTRACT_FILES
+        line_min = DTO_LINE_MIN if is_dto else PER_FILE_LINE_MIN
+        branch_min = 0.0 if is_dto else PER_FILE_BRANCH_MIN
+
+        parts: list[str] = []
+        if file_line_pct < line_min:
+            parts.append(
+                f"line={file_line_pct:.1f}% < {line_min:.1f}% uncovered=[{', '.join(f'L{n}' for n in uncovered_lines)}]"
+            )
+        if file_branch_total > 0 and file_branch_pct < branch_min:
+            parts.append(
+                f"branch={file_branch_pct:.1f}% < {branch_min:.1f}% partial=[{', '.join(partial_branches)}]"
+            )
+        if parts:
             failures.append(f"{rel_path}: {'; '.join(parts)}")
 
     if checked_files == 0:
         print("FAIL: coverage gate checked 0 files with executable lines.", file=sys.stderr)
         return 1
 
+    agg_line_pct = (total_lines_covered / total_lines_checked) * 100.0 if total_lines_checked > 0 else 100.0
+    agg_branch_pct = (
+        (total_branches_covered / total_branches_checked) * 100.0 if total_branches_checked > 0 else 100.0
+    )
+
+    if agg_line_pct < AGGREGATE_LINE_MIN:
+        failures.append(
+            f"[aggregate] line coverage {agg_line_pct:.2f}% < {AGGREGATE_LINE_MIN:.1f}% "
+            f"({total_lines_covered}/{total_lines_checked})"
+        )
+    if agg_branch_pct < AGGREGATE_BRANCH_MIN:
+        failures.append(
+            f"[aggregate] branch coverage {agg_branch_pct:.2f}% < {AGGREGATE_BRANCH_MIN:.1f}% "
+            f"({total_branches_covered}/{total_branches_checked})"
+        )
+
     if failures:
-        print(f"FAIL: per-file 100% coverage gate failed ({len(failures)} file(s)):", file=sys.stderr)
+        print(f"FAIL: tiered coverage gate failed ({len(failures)} issue(s)):", file=sys.stderr)
         for item in failures:
             print(f"  - {item}", file=sys.stderr)
         return 1
 
     print(
-        f"PASS: per-file 100% coverage gate succeeded "
-        f"(files={checked_files}, lines={total_lines_checked}/{total_lines_checked}, "
-        f"branches={total_branches_checked}/{total_branches_checked})."
+        f"PASS: tiered coverage gate succeeded "
+        f"(files={checked_files}, lines={total_lines_covered}/{total_lines_checked} [{agg_line_pct:.2f}%], "
+        f"branches={total_branches_covered}/{total_branches_checked} [{agg_branch_pct:.2f}%])."
     )
     return 0
 

@@ -408,6 +408,32 @@ public sealed class AIActorTests
     }
 
     [Fact]
+    public async Task RequestMoveAsync_ForwardsMoveCountAndOnNewGameToLifecycleEngine()
+    {
+        int observedMoveCount = -1;
+        RuleKind? notifiedRule = null;
+        using var engine = new LifecycleFakeSearchEngine(
+            (in SearchRequest req) =>
+            {
+                observedMoveCount = req.MoveCount;
+                return new Coord(6, 6);
+            },
+            rule => notifiedRule = rule);
+
+        using var actor = new AIActor(engine, ownsEngine: false);
+        actor.OnNewGame(RuleKind.Freestyle);
+
+        var board = new Board();
+        board.PlaceMove(new Coord(7, 7));
+        board.PlaceMove(new Coord(7, 8));
+        Coord move = await actor.RequestMoveAsync(board.CreateSnapshot(), []);
+
+        Assert.Equal(new Coord(6, 6), move);
+        Assert.Equal(2, observedMoveCount);
+        Assert.Equal(RuleKind.Freestyle, notifiedRule);
+    }
+
+    [Fact]
     public async Task DisposeAndDisposeAsync_WhenOwnsEngineFalse_DoNotDisposeEngine()
     {
         using var engine = new FakeSearchEngine((_, _, _, _, _, _, _, _) => new Coord(5, 5));
@@ -459,17 +485,32 @@ public sealed class AIActorTests
 
         public int DisposeCount => Volatile.Read(ref _disposeCount);
 
-        public Coord Search(
-            ReadOnlySpan<byte> cells,
-            int currentPlayer,
-            RuleKind rule,
-            Coord? lastMove,
-            IReadOnlyList<Coord> rejectedMoves,
-            int? timeBudgetMs = null,
-            Action<SearchProgress>? onProgress = null,
-            CancellationToken ct = default) =>
-            _search(cells, currentPlayer, rule, lastMove, rejectedMoves, timeBudgetMs, onProgress, ct);
+        public Coord Search(in SearchRequest request) =>
+            _search(
+                request.Cells,
+                request.CurrentPlayer,
+                request.Rule,
+                request.LastMove,
+                request.RejectedMoves,
+                request.TimeBudgetMs,
+                request.OnProgress,
+                request.CancellationToken);
 
         public void Dispose() => Interlocked.Increment(ref _disposeCount);
+    }
+
+    private delegate Coord RequestSearchHandler(in SearchRequest request);
+
+    private sealed class LifecycleFakeSearchEngine(
+        RequestSearchHandler search,
+        Action<RuleKind> onNewGame) : ISearchEngine, ISearchEngineLifecycle
+    {
+        public Coord Search(in SearchRequest request) => search(in request);
+
+        public void OnNewGame(RuleKind rule) => onNewGame(rule);
+
+        public void Dispose()
+        {
+        }
     }
 }

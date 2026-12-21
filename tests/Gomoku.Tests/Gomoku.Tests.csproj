@@ -21,6 +21,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Gomoku.Core\Gomoku.Core.csproj" />
     <ProjectReference Include="..\..\src\Gomoku.Ai\Gomoku.Ai.csproj" />
+    <ProjectReference Include="..\..\src\Gomoku.Web\Gomoku.Web.csproj" />
   </ItemGroup>
 
   <ItemGroup>

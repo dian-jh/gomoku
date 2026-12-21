@@ -1,0 +1,163 @@
+@page "/"
+@rendermode InteractiveServer
+@implements IAsyncDisposable
+
+<PageTitle>Gomoku Web Verification UI</PageTitle>
+
+<main class="gomoku-shell">
+    <section class="board-pane">
+        <svg class="gomoku-board"
+             viewBox="0 0 640 640"
+             role="img"
+             aria-label="15 by 15 Gomoku board">
+            <rect x="0" y="0" width="640" height="640" rx="8" fill="#e6be7a" stroke="#8a6227" stroke-width="2" />
+
+            @for (int i = 0; i < BoardSize; i++)
+            {
+                int pos = Margin + (i * CellUnit);
+                char colLabel = (char)('A' + i);
+                int rowLabel = i + 1;
+
+                <line x1="@Margin" y1="@pos" x2="@GridEnd" y2="@pos" stroke="#3d2b12" stroke-width="1.2" />
+                <line x1="@pos" y1="@Margin" x2="@pos" y2="@GridEnd" stroke="#3d2b12" stroke-width="1.2" />
+
+                <g>
+                    <text x="@pos" y="22" class="axis-label" text-anchor="middle">@colLabel</text>
+                    <text x="18" y="@(pos + 4)" class="axis-label" text-anchor="middle">@rowLabel</text>
+                </g>
+            }
+
+            @foreach ((int Row, int Col) star in StarPoints)
+            {
+                <circle cx="@ToPx(star.Col)" cy="@ToPx(star.Row)" r="4.2" fill="#3d2b12" />
+            }
+
+            @for (int row = 0; row < BoardSize; row++)
+            {
+                for (int col = 0; col < BoardSize; col++)
+                {
+                    byte stone = _viewState.GetCell(row, col);
+                    if (stone == 0)
+                    {
+                        continue;
+                    }
+
+                    int cx = ToPx(col);
+                    int cy = ToPx(row);
+                    if (stone == 1)
+                    {
+                        <circle cx="@cx" cy="@cy" r="18" fill="#181818" stroke="#000000" stroke-width="1" />
+                    }
+                    else
+                    {
+                        <circle cx="@cx" cy="@cy" r="18" fill="#fafafa" stroke="#444444" stroke-width="1.2" />
+                    }
+                }
+            }
+
+            @if (_viewState.LastMove is { } lastMove)
+            {
+                int lcx = ToPx(lastMove.Col);
+                int lcy = ToPx(lastMove.Row);
+                byte lastStone = _viewState.GetCell(lastMove.Row, lastMove.Col);
+                string markerColor = lastStone == 1 ? "#ff5252" : "#d32f2f";
+                <circle cx="@lcx" cy="@lcy" r="5" fill="@markerColor" />
+            }
+
+            @if (_viewState.WinningLine.Length >= 2)
+            {
+                Coord start = _viewState.WinningLine[0];
+                Coord end = _viewState.WinningLine[^1];
+                <line x1="@ToPx(start.Col)"
+                      y1="@ToPx(start.Row)"
+                      x2="@ToPx(end.Col)"
+                      y2="@ToPx(end.Row)"
+                      stroke="#e53935"
+                      stroke-width="5"
+                      stroke-linecap="round"
+                      stroke-opacity="0.85" />
+            }
+
+            @for (int row = 0; row < BoardSize; row++)
+            {
+                for (int col = 0; col < BoardSize; col++)
+                {
+                    int r = row;
+                    int c = col;
+                    <circle cx="@ToPx(c)"
+                            cy="@ToPx(r)"
+                            r="18"
+                            fill="transparent"
+                            class="@GetHitTargetClass(r, c)"
+                            @onclick="() => OnCellClicked(r, c)" />
+                }
+            }
+        </svg>
+    </section>
+
+    <aside class="control-pane">
+        <h1>Gomoku Debug Shell</h1>
+
+        <div class="control-group">
+            <label for="mode-select">Match Mode</label>
+            <select id="mode-select" @bind="_selectedMode" disabled="@_isBusy">
+                <option value="@GameMode.HumanVsHuman">Human vs Human</option>
+                <option value="@GameMode.HumanVsAi">Human (Black) vs AI (White)</option>
+                <option value="@GameMode.AiVsHuman">AI (Black) vs Human (White)</option>
+                <option value="@GameMode.AiVsAi">AI vs AI (Spectate)</option>
+            </select>
+        </div>
+
+        <div class="button-grid">
+            <button type="button" class="primary" @onclick="StartNewGameAsync" disabled="@_isBusy">
+                Start New Game
+            </button>
+            <button type="button" @onclick="ResetAsync" disabled="@(_isBusy || !_viewState.CanReset)">
+                Reset
+            </button>
+            <button type="button" @onclick="UndoAsync" disabled="@(_isBusy || !_viewState.CanUndo(_activeMode))">
+                Undo
+            </button>
+            <button type="button" class="danger" @onclick="ResignAsync" disabled="@(_isBusy || !_viewState.CanResign(_activeMode))">
+                Resign
+            </button>
+        </div>
+
+        <dl class="status-list">
+            <dt>State</dt>
+            <dd>@_viewState.ControllerState</dd>
+
+            <dt>Session</dt>
+            <dd>@_viewState.ActiveSessionId</dd>
+
+            <dt>Rule</dt>
+            <dd>@_viewState.Rule</dd>
+
+            <dt>Players</dt>
+            <dd>Black: @_viewState.BlackName | White: @_viewState.WhiteName</dd>
+
+            <dt>Turn</dt>
+            <dd>@FormatCurrentTurn()</dd>
+
+            <dt>Move Count</dt>
+            <dd>@_viewState.MoveCount</dd>
+        </dl>
+
+        @if (_viewState.ControllerState == ControllerState.Finished)
+        {
+            <div class="result-banner">
+                <strong>Result: @FormatOutcome()</strong>
+                <div>Reason: @_viewState.EndReason</div>
+                @if (!string.IsNullOrWhiteSpace(_viewState.EndDetail))
+                {
+                    <div>Detail: @_viewState.EndDetail</div>
+                }
+            </div>
+        }
+
+        @if (!string.IsNullOrWhiteSpace(_viewState.StatusNotice))
+        {
+            <div class="notice-banner">@_viewState.StatusNotice</div>
+        }
+    </aside>
+</main>

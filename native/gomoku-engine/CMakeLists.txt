@@ -25,6 +25,10 @@ endfunction()
 
 # Static core library (linked by both shared C ABI library and CTest binaries)
 add_library(gomoku_engine_core STATIC
+  src/engine/board.c
+  src/engine/eval.c
+  src/engine/strategy_minimax.c
+  src/engine/strategy_random.c
   src/engine/version.c
 )
 target_include_directories(gomoku_engine_core
@@ -63,4 +67,11 @@ if(GOMOKU_BUILD_TESTS)
   target_include_directories(test_smoke PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
   gomoku_apply_strict_flags(test_smoke)
   add_test(NAME smoke COMMAND test_smoke)
+
+  add_executable(test_engine tests/test_engine.c src/api.c)
+  target_link_libraries(test_engine PRIVATE gomoku_engine_core)
+  target_include_directories(test_engine PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_compile_definitions(test_engine PRIVATE GOMOKU_ENGINE_EXPORTS)
+  gomoku_apply_strict_flags(test_engine)
+  add_test(NAME engine COMMAND test_engine)
 endif()

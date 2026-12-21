@@ -16,12 +16,17 @@ public sealed record BoardSnapshot
         int moveCount,
         Coord? lastMove,
         RuleKind rule)
+        : this(CopyAndValidateCells(cells), currentPlayer, moveCount, lastMove, rule)
     {
-        if (cells.Length != CellCount)
-        {
-            throw new ArgumentException("Board snapshot must contain exactly 225 cells.", nameof(cells));
-        }
+    }
 
+    private BoardSnapshot(
+        byte[] ownedCells,
+        int currentPlayer,
+        int moveCount,
+        Coord? lastMove,
+        RuleKind rule)
+    {
         if (currentPlayer is not (1 or 2))
         {
             throw new ArgumentOutOfRangeException(nameof(currentPlayer), currentPlayer, "Current player must be 1 (black) or 2 (white).");
@@ -37,11 +42,29 @@ public sealed record BoardSnapshot
             throw new ArgumentOutOfRangeException(nameof(lastMove), lastMove, "Last move must be within 0..14.");
         }
 
-        Cells = cells.ToArray();
+        Cells = ownedCells;
         CurrentPlayer = currentPlayer;
         MoveCount = moveCount;
         LastMove = lastMove;
         Rule = rule;
+    }
+
+    internal static BoardSnapshot CreateOwned(
+        byte[] ownedCells,
+        int currentPlayer,
+        int moveCount,
+        Coord? lastMove,
+        RuleKind rule) =>
+        new(ownedCells, currentPlayer, moveCount, lastMove, rule);
+
+    private static byte[] CopyAndValidateCells(ReadOnlyMemory<byte> cells)
+    {
+        if (cells.Length != CellCount)
+        {
+            throw new ArgumentException("Board snapshot must contain exactly 225 cells.", nameof(cells));
+        }
+
+        return cells.ToArray();
     }
 
     public ReadOnlyMemory<byte> Cells { get; }
